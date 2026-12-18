@@ -2,27 +2,41 @@
   import { onMount } from 'svelte';
   import { prefersReducedMotion } from 'svelte/motion';
   import { ink } from '../lib/ink';
+  import { soundtrack, type Soundtrack } from '../lib/music';
   import { tilt } from '../lib/tilt';
 
   const title = 'tim\nmarv';
+  const dotCells = Array.from({ length: 24 }, (_, index) => index);
 
   function reveal(canvas: HTMLCanvasElement) {
     if (!playing) canvas.dispatchEvent(new Event('titlechange'));
   }
 
   function stage(main: HTMLElement) {
-    const digits = main.querySelector<HTMLSpanElement>('span');
+    const digits = main.querySelector<HTMLSpanElement>('.dots');
     const canvas = main.querySelector<HTMLCanvasElement>('canvas.ink');
     const lightCanvas = main.querySelector<HTMLCanvasElement>('canvas.light');
+    const titleCanvas = main.querySelector<HTMLCanvasElement>('canvas.title');
     const heading = main.querySelector<HTMLHeadingElement>('h1');
-    if (canvas && lightCanvas && digits && heading) return ink(canvas, lightCanvas, digits, heading);
+    if (canvas && lightCanvas && titleCanvas && digits && heading) return ink(canvas, lightCanvas, titleCanvas, digits, heading);
   }
 
   let playing = $state(true);
+  let muted = $state(false);
+  let track!: HTMLAudioElement;
+  let sound: Soundtrack | undefined;
   let requestMotion = $state<() => Promise<void>>();
 
   onMount(() => {
     if (prefersReducedMotion.current) playing = false;
+    if (!track) return;
+    const player = soundtrack(track);
+    sound = player;
+    player.setMuted(muted);
+    return () => {
+      sound = undefined;
+      player.destroy();
+    };
   });
 
   function controls(node: HTMLSpanElement) {
@@ -36,6 +50,14 @@
     requestMotion = undefined;
   }
 
+  function toggleSound() {
+    if (!track) return;
+    muted = !muted;
+    if (sound) sound.setMuted(muted);
+    else track.muted = muted;
+    if (!muted) void track.play().catch(() => {});
+  }
+
   function finish() {
     playing = false;
   }
@@ -45,7 +67,7 @@
     const beat = (offset: number, lift: number) => ({
       offset,
       easing: 'ease-in-out',
-      fontVariationSettings: `'CRSV' .5, 'slnt' var(--slant), 'ELSH' ${random(48, 100)}, 'ELXP' ${random(2, 12)}, 'wght' calc(var(--dot-weight) + ${lift})`
+      fontVariationSettings: `'CRSV' .5, 'slnt' var(--slant), 'ELSH' ${random(32, 72)}, 'ELXP' ${random(2, 10)}, 'wght' calc(var(--dot-weight) + ${lift})`
     });
 
     let animation: Animation;
@@ -72,15 +94,28 @@
 
 <main {@attach stage}>
   <span
-    aria-hidden="true"
+    class="dots"
     class:playing
+    aria-hidden="true"
     onanimationend={finish}
     {@attach !prefersReducedMotion.current ? controls : undefined}
     {@attach !playing && !prefersReducedMotion.current ? pulse : undefined}
-  >{'30'.repeat(24)}</span>
+  >
+    {#each dotCells as cell (cell)}
+      <span>30</span>
+    {/each}
+  </span>
   <canvas class="ink" aria-hidden="true" {@attach reveal}></canvas>
   <canvas class="light" aria-hidden="true"></canvas>
+  <canvas class="title" aria-hidden="true"></canvas>
   <h1 class:visible={!playing}>{title}</h1>
+  <p class="details" class:visible={!playing}>
+    <span>jan. 29 2027</span>
+    <span>prinzenstr. 22</span>
+    <span>password: tba</span>
+  </p>
+  <!-- svelte-ignore a11y_media_has_caption -->
+  <audio bind:this={track} src="./music/careless.mp3" loop preload="auto" playsinline></audio>
   {#if playing}
     <button class="skip" type="button" aria-label="Skip birthday intro" onclick={finish} onwheel={finish}></button>
   {/if}
@@ -92,9 +127,26 @@
       </svg>
     </button>
   {/if}
+  <button class="mute" type="button" aria-label={muted ? 'Unmute music' : 'Mute music'} onclick={toggleSound}>
+    <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 9h3l4-3v12l-4-3H4z" />
+      {#if muted}
+        <path d="M15.5 9.5l5 5m0-5l-5 5" />
+      {:else}
+        <path d="M15.5 8.7a4.7 4.7 0 0 1 0 6.6M18.5 6.2a8.5 8.5 0 0 1 0 11.6" />
+      {/if}
+    </svg>
+  </button>
 </main>
 
 <style>
+  @font-face {
+    font-family: 'ABC Areal';
+    src: url('/fonts/ABCAreal-Regular.woff2') format('woff2');
+    font-weight: 400;
+    font-display: swap;
+  }
+
   @font-face {
     font-family: 'ABC Areal';
     src: url('/fonts/ABCAreal-Bold.woff2') format('woff2');
@@ -127,13 +179,17 @@
     user-select: none;
     background: #050606;
     font-family: Bitcount, monospace;
+    --margin: 5vw;
+    --title-size: 6.5vw;
+    --detail-size: clamp(18px, 2.7vw, 42px);
   }
 
-  span {
+  .dots {
     position: absolute;
     /* Allow for subpixel rounding of the six glyph advances. */
     inset: calc(-5 * 100vw / 1728) -1px 0 0;
-    word-break: break-all;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
     --type-size: calc(100vw * 480 / 1728);
     font-size: var(--type-size);
     line-height: calc(100vw * 298 / 1728);
@@ -143,9 +199,43 @@
     font-variation-settings: 'CRSV' .5, 'slnt' var(--slant), 'ELSH' 92, 'ELXP' 0, 'wght' var(--dot-weight);
   }
 
+  /* Each 30 stays anchored; active bands jab it or slice part of it away. */
+  .dots > span {
+    position: relative;
+    display: block;
+    white-space: nowrap;
+    transform: translate(calc(var(--gx, 0) * 1px), calc(var(--gy, 0) * 1px));
+    opacity: calc(1 - var(--dip, 0));
+    will-change: transform, opacity;
+  }
+
+  /* A transparent band subtracts a horizontal slice of the glyph cell. */
+  :global(.dots > span.glitching) {
+    -webkit-mask-image: linear-gradient(to bottom, #000 0 var(--cut-a, 50%), transparent var(--cut-a, 50%) var(--cut-b, 50%), #000 var(--cut-b, 50%) 100%);
+    mask-image: linear-gradient(to bottom, #000 0 var(--cut-a, 50%), transparent var(--cut-a, 50%) var(--cut-b, 50%), #000 var(--cut-b, 50%) 100%);
+  }
+
+  /* Sometimes the excised slice is redrawn shifted like torn scanlines. */
+  :global(.dots > span.glitching)::after {
+    content: '30';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    transform: translateX(calc(var(--slice-shift, 0) * 1px));
+    clip-path: inset(var(--cut-a, 50%) 0 calc(100% - var(--cut-b, 50%)) 0);
+    opacity: var(--slice-show, 0);
+  }
+
   @media (max-aspect-ratio: 1/1) {
-    span {
+    main {
+      --margin: 8vw;
+      --title-size: 10vw;
+      --detail-size: clamp(18px, 5.8vw, 28px);
+    }
+
+    .dots {
       top: calc(-5 * 100vw / 402);
+      grid-template-columns: repeat(2, 1fr);
       --type-size: calc(100vw * 167 / 402);
       line-height: calc(100vw * 110.2 / 402);
     }
@@ -153,11 +243,11 @@
 
   /* Use the actual glyph size so portrait and landscape both compensate for small dots. */
   @media (max-width: 700px) {
-    span { --dot-weight: 195; }
+    .dots { --dot-weight: 195; }
   }
 
   @supports (font-weight: calc(300 - 1vw / 1px)) {
-    span { --dot-weight: clamp(100, 310 - 0.7 * var(--type-size) / 1px, 225); }
+    .dots { --dot-weight: clamp(100, 310 - 0.7 * var(--type-size) / 1px, 225); }
   }
 
   canvas {
@@ -171,27 +261,42 @@
   /* White glyphs take the ink color; the black between them stays black. */
   canvas.ink { mix-blend-mode: multiply; }
 
-  /* The heading stays as layout and accessible text; WebGL draws the outlined light. */
+  /* The heading stays as layout and accessible text; WebGL draws the grainy title. */
   h1 {
     position: absolute;
-    left: 5vw;
-    top: 5vw;
+    left: var(--margin);
+    top: var(--margin);
     margin: 0;
     white-space: pre;
     text-align: left;
-    font: 700 6.5vw / 0.86 'ABC Areal', sans-serif;
+    font: 700 var(--title-size) / 0.86 'ABC Areal', sans-serif;
     letter-spacing: -0.035em;
     color: transparent;
     visibility: hidden;
     pointer-events: none;
   }
 
-  @media (max-aspect-ratio: 1/1) {
-    h1 { left: 8vw; top: 8vw; font-size: 10vw; }
+  h1.visible,
+  .details.visible {
+    visibility: visible;
   }
 
-  h1.visible {
-    visibility: visible;
+  /* Layout source for the smaller lines; the WebGL title layer draws them too. */
+  .details {
+    position: absolute;
+    left: var(--margin);
+    top: calc(var(--margin) + var(--title-size) * 2.04);
+    margin: 0;
+    visibility: hidden;
+    color: transparent;
+    font: 700 var(--detail-size) / 1.22 'ABC Areal', sans-serif;
+    letter-spacing: 0.005em;
+    text-align: left;
+    pointer-events: none;
+  }
+
+  .details span {
+    display: block;
   }
 
   button {
@@ -204,9 +309,8 @@
 
   .skip { inset: 0; }
 
-  .motion {
+  .motion, .mute {
     bottom: calc(12px + env(safe-area-inset-bottom));
-    right: calc(12px + env(safe-area-inset-right));
     width: 48px;
     height: 48px;
     display: grid;
@@ -217,12 +321,24 @@
     border: 1px solid rgb(255 255 255 / 55%);
   }
 
-  @media (prefers-reduced-motion: reduce), (scripting: none) {
+  .motion { right: calc(12px + env(safe-area-inset-right)); }
+  .mute {
+    left: calc(12px + env(safe-area-inset-left));
+    background: transparent;
+    border-color: transparent;
+    filter: drop-shadow(0 0 5px rgb(0 0 0 / 75%));
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .skip, .motion { display: none; }
+  }
+
+  @media (scripting: none) {
     button { display: none; }
   }
 
   @media (prefers-reduced-motion: no-preference) {
-    span.playing { animation: intro 3.8s cubic-bezier(.42, 0, .48, 1); }
+    .dots.playing { animation: intro 3.8s cubic-bezier(.42, 0, .48, 1); }
   }
 
   /* Both animations meet at the span's base axis values. */

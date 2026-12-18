@@ -11,6 +11,7 @@ uniform vec2 hatch;
 uniform vec2 travel;
 uniform vec3 dye, highlight;
 uniform vec3 axes; // shape, expansion, weight (normalized)
+uniform float bass, mid, high;
 in vec2 uv;
 out vec4 color;
 
@@ -30,9 +31,9 @@ float noise(vec2 p) {
 
 float inkField(vec2 p) {
   // Shape bends the flow; expansion and weight push the cells across the type.
-  vec2 flow = vec2(axes.x - 0.92, axes.y) + time * vec2(0.13, -0.11);
+  vec2 flow = vec2(axes.x - 0.92, axes.y) + time * vec2(0.13, -0.11) + vec2(bass * 0.08, mid * 0.05);
   vec2 warp = vec2(noise(p * 2.4 + flow + seed), noise(p * 2.0 - flow + seed + 21.0));
-  p += (warp - 0.5) * (0.32 + 0.18 * axes.z);
+  p += (warp - 0.5) * (0.32 + 0.18 * axes.z + bass * 0.07 + high * 0.03);
   p += vec2(0.24, -0.14) * axes.z + vec2(-0.13, 0.16) * axes.y;
   vec2 seeds[5] = vec2[5](
     vec2(0.08, 0.1), vec2(0.9, 0.14), vec2(0.18, 0.9), vec2(0.93, 0.87), vec2(0.5)
@@ -86,5 +87,6 @@ void main() {
   float textureLevel = mix(0.1, 1.0, lifted) * (0.8 + paper);
   float grain = (smoothstep(0.12, 1.0, textureLevel) + 0.2 * paper) / 1.2;
   float value = mix(ink, grain, min(textureLevel, 1.0));
-  color = vec4(gradientMap(value), 1.0);
+  float lift = 0.96 + 0.07 * bass + 0.07 * mid + 0.05 * high;
+  color = vec4(gradientMap(value) * lift, 1.0);
 }

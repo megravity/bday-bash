@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 import fragment from './ink.frag?raw';
 import { light } from './light';
+import { titleLayer } from './title';
 
 // One full-screen triangle, no vertex buffers. The shader uses top-left coordinates.
 const vertex = `#version 300 es
@@ -68,6 +69,9 @@ function render(
   const time = gl.getUniformLocation(program, 'time');
   const axes = gl.getUniformLocation(program, 'axes');
   const travel = gl.getUniformLocation(program, 'travel');
+  const uBass = gl.getUniformLocation(program, 'bass');
+  const uMid = gl.getUniformLocation(program, 'mid');
+  const uHigh = gl.getUniformLocation(program, 'high');
   gl.uniform3fv(gl.getUniformLocation(program, 'dye'), style.palette.slice(0, 3));
   gl.uniform3fv(gl.getUniformLocation(program, 'highlight'), style.palette.slice(3));
   gl.uniform1f(gl.getUniformLocation(program, 'seed'), style.seed);
@@ -101,6 +105,10 @@ function render(
       travelY += velocityY * dt;
     }
     gl.uniform2f(travel, travelX, travelY);
+    const band = (name: string) => reduced.matches ? 0 : (Number(type.getPropertyValue(name)) || 0);
+    gl.uniform1f(uBass, band('--bass'));
+    gl.uniform1f(uMid, band('--mid'));
+    gl.uniform1f(uHigh, band('--high'));
     gl.uniform1f(time, reduced.matches ? 0 : (now - style.start) * style.speed / 1000);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     lastDraw = now;
@@ -147,14 +155,15 @@ function render(
   };
 }
 
-export function ink(canvas: HTMLCanvasElement, lightCanvas: HTMLCanvasElement, digits: HTMLSpanElement, title: HTMLHeadingElement) {
+export function ink(canvas: HTMLCanvasElement, lightCanvas: HTMLCanvasElement, titleCanvas: HTMLCanvasElement, digits: HTMLSpanElement, title: HTMLHeadingElement) {
   if (!CSS.supports('mix-blend-mode', 'multiply')) return;
   const gl = canvas.getContext('webgl2', { antialias: false, depth: false });
   if (!gl) return;
 
   // A mobile browser can reclaim the context while the tab is in the background.
   const style = variant();
-  const stopLight = light(lightCanvas, digits, title, style.palette);
+  const stopLight = light(lightCanvas);
+  const stopTitle = titleLayer(titleCanvas, title, style.palette);
   let stop = render(canvas, gl, digits, title, style);
   const lost = (event: Event) => {
     event.preventDefault();
@@ -170,5 +179,6 @@ export function ink(canvas: HTMLCanvasElement, lightCanvas: HTMLCanvasElement, d
     canvas.removeEventListener('webglcontextrestored', restore);
     stop?.();
     stopLight?.();
+    stopTitle?.();
   };
 }
