@@ -1,5 +1,8 @@
 /// <reference types="vite/client" />
 import fragment from './light.frag?raw';
+import { bands } from './music';
+import { getQuality, subscribeQuality } from './quality';
+import { subscribeFrame } from './scheduler';
 
 // One full-screen triangle for the grayscale paper/wave layer.
 const vertex = `#version 300 es\nvoid main() {\n  vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);\n  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n}`;
@@ -33,89 +36,87 @@ function render(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext) {
   const uBass = gl.getUniformLocation(program, 'bass');
   const uMid = gl.getUniformLocation(program, 'mid');
   const uHigh = gl.getUniformLocation(program, 'high');
-  const uAvoid = gl.getUniformLocation(program, 'avoid[0]');
-  const uAvoidCount = gl.getUniformLocation(program, 'avoidCount');
-  const avoidZones = Array.from(document.querySelectorAll<HTMLElement>('.masthead h1, .masthead [data-title-block]'));
-  const avoidData = new Float32Array(16);
-  let avoidCount = 0;
-  const updateAvoid = () => {
-    let count = 0;
-    for (const zone of avoidZones) {
-      if (count >= 4) break;
-      const rect = zone.getBoundingClientRect();
-      if (!(rect.width > 0 && rect.height > 0)) continue;
-      const base = count * 4;
-      avoidData[base] = rect.left;
-      avoidData[base + 1] = rect.top;
-      avoidData[base + 2] = rect.right;
-      avoidData[base + 3] = rect.bottom;
-      count++;
-    }
-    avoidCount = count;
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const start = performance.now();
+  let disposed = false;
+  let ready = false;
+  let stopFrame: (() => void) | undefined;
+  let cssWidth = 0, cssHeight = 0, pixelWidth = 0, pixelHeight = 0;
+
+  const draw = (now: number) => {
+    if (disposed) return;
+    const still = reduced.matches;
+    gl.uniform1f(uTime, still ? 0 : (now - start) / 1000);
+    gl.uniform1f(uBass, still ? 0 : bands.bass);
+    gl.uniform1f(uMid, still ? 0 : bands.mid);
+    gl.uniform1f(uHigh, still ? 0 : bands.high);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
   };
-  const zoneObserver = new ResizeObserver(updateAvoid);
-  for (const zone of avoidZones) zoneObserver.observe(zone);
-  window.addEventListener('resize', updateAvoid);
-  void document.fonts.ready.then(updateAvoid);
-  updateAvoid();
+
+  const resize = () => {
+    if (disposed) return;
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    if (!width || !height) return;
+    const profile = getQuality();
+    const scale = Math.min(1.5, Math.sqrt(profile.pixels.light / (width * height)));
+    const nextWidth = Math.max(1, Math.round(width * scale));
+    const nextHeight = Math.max(1, Math.round(height * scale));
+    if (width !== cssWidth || height !== cssHeight || nextWidth !== pixelWidth || nextHeight !== pixelHeight) {
+      cssWidth = width;
+      cssHeight = height;
+      pixelWidth = nextWidth;
+      pixelHeight = nextHeight;
+      canvas.width = nextWidth;
+      canvas.height = nextHeight;
+      gl.viewport(0, 0, nextWidth, nextHeight);
+      gl.uniform2f(uResolution, width, height);
+      gl.uniform1f(uPixelRatio, nextWidth / width);
+    }
+    draw(performance.now());
+  };
+
+  function syncLoop() {
+    if (disposed) return;
+    if (reduced.matches) {
+      stopFrame?.();
+      stopFrame = undefined;
+    } else if (!stopFrame) {
+      stopFrame = subscribeFrame(draw, () => getQuality().fps.light);
+    }
+  }
+
+  const onReducedChange = () => {
+    if (disposed) return;
+    if (reduced.matches) {
+      stopFrame?.();
+      stopFrame = undefined;
+    } else {
+      syncLoop();
+    }
+    draw(performance.now());
+  };
+
   gl.disable(gl.DEPTH_TEST);
   gl.disable(gl.BLEND);
   gl.clearColor(0, 0, 0, 1);
   gl.clear(gl.COLOR_BUFFER_BIT);
 
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  const root = document.documentElement;
-  const start = performance.now();
-  let frame = 0;
-  let lastDraw = 0;
-
-  const draw = (now: number) => {
-    gl.useProgram(program);
-    gl.uniform1f(uTime, reduced.matches ? 0 : (now - start) / 1000);
-    const style = getComputedStyle(root);
-    const band = (name: string) => reduced.matches ? 0 : (parseFloat(style.getPropertyValue(name)) || 0);
-    gl.uniform1f(uBass, band('--bass'));
-    gl.uniform1f(uMid, band('--mid'));
-    gl.uniform1f(uHigh, band('--high'));
-    gl.uniform4fv(uAvoid, avoidData);
-    gl.uniform1i(uAvoidCount, avoidCount);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
-  };
-
-  function animate(now: number) {
-    if (now - lastDraw >= 1000 / 30 - 1) {
-      draw(now);
-      lastDraw = now;
-    }
-    frame = requestAnimationFrame(animate);
-  }
-
-  const resize = () => {
-    const width = canvas.clientWidth;
-    const height = canvas.clientHeight;
-    if (!width || !height) return;
-    const scale = Math.min(1.5, Math.sqrt(800_000 / (width * height)));
-    canvas.width = Math.round(width * scale);
-    canvas.height = Math.round(height * scale);
-    gl.viewport(0, 0, canvas.width, canvas.height);
-    gl.uniform2f(uResolution, width, height);
-    gl.uniform1f(uPixelRatio, canvas.width / width);
-    cancelAnimationFrame(frame);
-    draw(performance.now());
-    if (!reduced.matches) frame = requestAnimationFrame(animate);
-  };
-
-  const observer = new ResizeObserver(resize);
-  observer.observe(canvas);
-  reduced.addEventListener('change', resize);
+  const canvasObserver = new ResizeObserver(resize);
+  canvasObserver.observe(canvas);
+  reduced.addEventListener('change', onReducedChange);
+  const unsubscribeQuality = subscribeQuality(resize);
+  ready = true;
   resize();
+  syncLoop();
 
   return () => {
-    observer.disconnect();
-    zoneObserver.disconnect();
-    window.removeEventListener('resize', updateAvoid);
-    reduced.removeEventListener('change', resize);
-    cancelAnimationFrame(frame);
+    disposed = true;
+    stopFrame?.();
+    stopFrame = undefined;
+    unsubscribeQuality();
+    canvasObserver.disconnect();
+    reduced.removeEventListener('change', onReducedChange);
     gl.deleteProgram(program);
   };
 }

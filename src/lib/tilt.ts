@@ -1,3 +1,6 @@
+import { getQuality } from './quality';
+import { subscribeFrame } from './scheduler';
+
 // Safari requires a user gesture before it will deliver motion events.
 type MotionAPI = typeof DeviceMotionEvent & {
   requestPermission?: () => Promise<PermissionState>;
@@ -8,13 +11,26 @@ const clamp = (v: number) => Math.max(-1, Math.min(1, v));
 export function tilt(digits: HTMLSpanElement) {
   const events = new AbortController();
   const { signal } = events;
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
   let x = 0, y = 0, targetX = 0, targetY = 0;
-  let frame = 0, last = 0;
+  let disposeFrame: (() => void) | undefined;
+  let last = 0;
+  let disposed = false;
+
+  function stopFrame() {
+    disposeFrame?.();
+    disposeFrame = undefined;
+  }
 
   // Ease toward the input independently of the sensor's sampling rate.
   function update(now: number) {
-    const blend = 1 - Math.exp(-Math.max(0, now - last) / 95);
+    if (disposed || reduced.matches) {
+      stopFrame();
+      return;
+    }
+    const dt = last ? Math.min(0.1, Math.max(0, now - last)) : 16;
     last = now;
+    const blend = 1 - Math.exp(-dt / 95);
     x += (targetX - x) * blend;
     y += (targetY - y) * blend;
     const settled = Math.abs(targetX - x) + Math.abs(targetY - y) < 0.002;
@@ -24,21 +40,30 @@ export function tilt(digits: HTMLSpanElement) {
     }
     digits.style.setProperty('--tilt-x', String(x));
     digits.style.setProperty('--tilt-y', String(y));
-    frame = settled ? 0 : requestAnimationFrame(update);
+    if (settled) stopFrame();
+  }
+
+  function startFrame() {
+    if (disposed || disposeFrame || reduced.matches) return;
+    if (!last) last = performance.now();
+    disposeFrame = subscribeFrame(update, () => getQuality().fps.ink);
   }
 
   function aim(horizontal: number, vertical: number) {
+    if (disposed) return;
+    if (reduced.matches) {
+      targetX = targetY = x = y = 0;
+      stopFrame();
+      return;
+    }
     targetX = clamp(horizontal);
     targetY = clamp(vertical);
-    if (!frame && (targetX !== x || targetY !== y)) {
-      last = performance.now();
-      frame = requestAnimationFrame(update);
-    }
+    if (targetX !== x || targetY !== y) startFrame();
   }
 
   let dragging = false;
   function pointer(event: PointerEvent) {
-    if (!event.isPrimary) return;
+    if (!event.isPrimary || reduced.matches) return;
     dragging = event.pointerType === 'touch';
     aim(2 * event.clientX / innerWidth - 1, 2 * event.clientY / innerHeight - 1);
   }
@@ -56,8 +81,19 @@ export function tilt(digits: HTMLSpanElement) {
   document.documentElement.addEventListener('pointerleave', reset, { signal });
   window.addEventListener('blur', reset, { signal });
 
+  const onReducedChange = () => {
+    if (!reduced.matches) return;
+    targetX = targetY = x = y = 0;
+    last = 0;
+    stopFrame();
+    digits.style.removeProperty('--tilt-x');
+    digits.style.removeProperty('--tilt-y');
+  };
+  reduced.addEventListener('change', onReducedChange);
+
   let neutral: { angle: number; sign: number; right: number; pitch: number } | undefined;
   function motion(event: DeviceMotionEvent) {
+    if (reduced.matches) return;
     const g = event.accelerationIncludingGravity;
     if (dragging || !g || g.x == null || g.y == null || g.z == null) return;
     if (Math.hypot(g.x, g.y, g.z) < 1) return;
@@ -99,8 +135,10 @@ export function tilt(digits: HTMLSpanElement) {
   return {
     request,
     destroy() {
+      disposed = true;
       events.abort();
-      cancelAnimationFrame(frame);
+      reduced.removeEventListener('change', onReducedChange);
+      stopFrame();
       digits.style.removeProperty('--tilt-x');
       digits.style.removeProperty('--tilt-y');
     }

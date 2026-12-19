@@ -41,20 +41,21 @@ float inkField(vec2 p) {
 
   // F2 - F1 vanishes where neighbouring cells meet. Soften that band in place.
   float first = 2.0, second = 2.0;
+  vec2 phaseTime = time * vec2(0.38, 0.29);
   for (int i = 0; i < 5; i++) {
-    vec2 phase = seed + float(i) * vec2(2.4, 3.9) + time * vec2(0.38, 0.29);
+    vec2 phase = seed + float(i) * vec2(2.4, 3.9) + phaseTime;
     vec2 center = seeds[i] + (i == 4 ? 0.21 : 0.12) * sin(phase + axes.xz);
     // Use the nearest copy of each seed so a sustained current never runs out of ink.
     vec2 delta = p - center;
-    float d = length(delta - 1.6 * round(delta / 1.6));
+    float d = length(delta - 1.6 * round(delta * 0.625));
     second = min(second, max(first, d));
     first = min(first, d);
   }
   return smoothstep(0.01, 0.26 + 0.16 * axes.z, second - first);
 }
 
-float stroke(float coordinate, float pitch) {
-  float wave = sin(3.141593 * fract(coordinate / pitch));
+float stroke(float coordinate, float invPitch) {
+  float wave = sin(3.141593 * fract(coordinate * invPitch));
   return smoothstep(0.25, 0.75, wave);
 }
 
@@ -77,8 +78,9 @@ void main() {
 
   // Two engraved screens, one slanted and one curved. Pitch is in CSS pixels.
   float pitch = clamp(size.x / 165.0, 4.0, 9.0) * hatch.x;
-  float a = stroke(p.x + p.y * hatch.y, pitch);
-  float b = stroke((uv.y - 0.9) * length(size) * 0.5 * (uv.x + 1.2), pitch);
+  float invPitch = 1.0 / pitch;
+  float a = stroke(p.x + p.y * hatch.y, invPitch);
+  float b = stroke((uv.y - 0.9) * length(size) * 0.5 * (uv.x + 1.2), invPitch);
   float threshold = a * b * (0.25 + 0.35 * paper);
   float depth = min(0.85, level + 0.55 * inkMask) - 0.5 * paper;
   float ink = (smoothstep(threshold, threshold + 0.38, depth) + 0.32 * paper) / 1.32;

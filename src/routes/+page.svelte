@@ -61,8 +61,10 @@
     if (!track) return;
     muted = !muted;
     if (sound) sound.setMuted(muted);
-    else track.muted = muted;
-    if (!muted) void track.play().catch(() => {});
+    else {
+      track.muted = muted;
+      if (!muted) void track.play().catch(() => {});
+    }
   }
 
   function onKeydown(event: KeyboardEvent) {
@@ -298,7 +300,6 @@
     white-space: nowrap;
     transform: translate(calc(var(--gx, 0) * 1px), calc(var(--gy, 0) * 1px));
     opacity: calc(1 - var(--dip, 0));
-    will-change: transform, opacity;
   }
 
   /* A transparent band subtracts a horizontal slice of the glyph cell. */
@@ -360,7 +361,7 @@
     transition: opacity 1200ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
-  canvas.title.visible {
+  canvas.title.visible:global([data-ready]) {
     opacity: 1;
   }
 

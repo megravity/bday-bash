@@ -1,10 +1,20 @@
+import { getQuality } from './quality';
+import { subscribeFrame } from './scheduler';
+
 type Cleanup = () => void;
 export type Soundtrack = { destroy: Cleanup; setMuted: (muted: boolean) => void };
+export type BandState = { bass: number; mid: number; high: number };
+
+// Shaders read this object directly instead of going through CSS custom properties.
+export const bands: BandState = { bass: 0, mid: 0, high: 0 };
+
+type Range = { first: number; last: number; inv: number };
 
 type CellBand = {
   node: HTMLElement;
   lo: number;
   hi: number;
+  range: Range;
   fast: number;
   slow: number;
   peak: number;
@@ -14,21 +24,76 @@ type CellBand = {
   gx: number;
   gy: number;
   dip: number;
+  cutA: number;
+  cutB: number;
+  sliceShift: number;
+  sliceShow: boolean;
+  glitching: boolean;
+  fvs: string;
+  dirty: boolean;
 };
+
+type AudioGraph = {
+  context: AudioContext;
+  source: MediaElementAudioSourceNode;
+  analyser: AnalyserNode;
+  outputGain: GainNode;
+  bins: Uint8Array<ArrayBuffer>;
+  prefix: Float32Array;
+};
+
+const AXIS_RE = /["'](CRSV|slnt|ELSH|ELXP|wght)["']\s+([-\d.e+]+)/g;
+
+function axes(value: string) {
+  const found: Record<string, number> = {};
+  AXIS_RE.lastIndex = 0;
+  for (let match = AXIS_RE.exec(value); match; match = AXIS_RE.exec(value)) {
+    found[match[1]] = Number(match[2]);
+  }
+  return {
+    crsv: found.CRSV ?? 0.5,
+    slnt: found.slnt ?? -4,
+    elsh: found.ELSH ?? 70,
+    elxp: found.ELXP ?? 5,
+    wght: found.wght ?? 160
+  };
+}
+
+function makeRange(lo: number, hi: number, sampleRate: number, binCount: number): Range {
+  const nyquist = sampleRate / 2;
+  const first = Math.max(1, Math.min(binCount - 1, Math.floor((lo / nyquist) * binCount)));
+  const last = Math.max(first + 1, Math.min(binCount, Math.ceil((hi / nyquist) * binCount)));
+  return { first, last, inv: 1 / ((last - first) * 255) };
+}
+
+function readRange(range: Range, prefix: Float32Array): number {
+  return (prefix[range.last] - prefix[range.first]) * range.inv;
+}
+
+const EMPTY_RANGE: Range = { first: 0, last: 0, inv: 0 };
 
 // Live spectrum analysis: no precomputed beats, just what the analyser hears.
 export function soundtrack(audio: HTMLAudioElement): Soundtrack {
   const events = new AbortController();
   const unlock = new AbortController();
   const { signal } = events;
-  const root = document.documentElement;
-  let frame = 0;
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+  let unsubscribeFrame: Cleanup | undefined;
+  let disposed = false;
   let last = 0;
   let context: AudioContext | undefined;
   let source: MediaElementAudioSourceNode | undefined;
   let analyser: AnalyserNode | undefined;
   let outputGain: GainNode | undefined;
   let bins: Uint8Array<ArrayBuffer> | undefined;
+  let prefix: Float32Array | undefined;
+  let graph: AudioGraph | undefined;
+  let rangesReady = false;
+  let bassRange = EMPTY_RANGE;
+  let midRange = EMPTY_RANGE;
+  let highRange = EMPTY_RANGE;
+
+  let muted = true;
 
   let bass = 0;
   let mid = 0;
@@ -43,6 +108,7 @@ export function soundtrack(audio: HTMLAudioElement): Soundtrack {
   let axisClock = 0;
 
   const dots = document.querySelector<HTMLElement>('.dots');
+  let dotsStyle: CSSStyleDeclaration | undefined;
   const cells = Array.from(document.querySelectorAll<HTMLElement>('.dots > span'));
   // Spread 24 logarithmically spaced bands across the grid in a coprime order,
   // so low, mid and high frequencies appear in every row instead of one corner.
@@ -51,49 +117,80 @@ export function soundtrack(audio: HTMLAudioElement): Soundtrack {
     const step = bandIndex / Math.max(1, cells.length);
     const lo = 38 * Math.pow(9000 / 38, step);
     const hi = 38 * Math.pow(9000 / 38, (bandIndex + 1) / Math.max(1, cells.length));
-    return { node, lo, hi, fast: 0, slow: 0, peak: 0, value: 0, tone: step, hold: 0, gx: 0, gy: 0, dip: 0 };
+    return {
+      node,
+      lo,
+      hi,
+      range: EMPTY_RANGE,
+      fast: 0,
+      slow: 0,
+      peak: 0,
+      value: 0,
+      tone: step,
+      hold: 0,
+      gx: 0,
+      gy: 0,
+      dip: 0,
+      cutA: 50,
+      cutB: 50,
+      sliceShift: 0,
+      sliceShow: false,
+      glitching: false,
+      fvs: '',
+      dirty: false
+    };
   });
 
   audio.volume = 0.65;
 
-  try {
-    context = new AudioContext();
-    source = context.createMediaElementSource(audio);
-    analyser = context.createAnalyser();
-    analyser.fftSize = 4096;
-    analyser.smoothingTimeConstant = 0.55;
-    analyser.minDecibels = -85;
-    analyser.maxDecibels = -15;
-    source.connect(analyser);
-    outputGain = context.createGain();
-    outputGain.gain.value = 1;
-    analyser.connect(outputGain);
-    outputGain.connect(context.destination);
-    bins = new Uint8Array(analyser.frequencyBinCount);
-  } catch {
-    analyser = undefined;
+  function publishBands() {
+    bands.bass = bass;
+    bands.mid = mid;
+    bands.high = high;
   }
 
   const approach = (current: number, target: number, tau: number, dt: number) =>
     current + (target - current) * (1 - Math.exp(-dt / tau));
   const clamp = (value: number) => Math.max(0, Math.min(1, value));
 
-  function setBands() {
-    root.style.setProperty('--bass', bass.toFixed(3));
-    root.style.setProperty('--mid', mid.toFixed(3));
-    root.style.setProperty('--high', high.toFixed(3));
+  function cellStyle(cell: CellBand) {
+    let css = '';
+    if (cell.fvs) css += `font-variation-settings:${cell.fvs};`;
+    if (cell.glitching) {
+      css += `--cut-a:${cell.cutA}%;--cut-b:${cell.cutB}%;--slice-show:${cell.sliceShow ? '1' : '0'};`;
+      if (cell.sliceShow) css += `--slice-shift:${cell.sliceShift}px;`;
+    }
+    if (cell.gx) css += `--gx:${cell.gx};`;
+    if (cell.gy) css += `--gy:${cell.gy};`;
+    if (cell.dip) css += `--dip:${cell.dip.toFixed(2)};`;
+    return css;
+  }
+
+  function flushCell(cell: CellBand) {
+    if (!cell.dirty) return;
+    cell.dirty = false;
+    cell.node.style.cssText = cellStyle(cell);
+  }
+
+  function flushCells() {
+    for (const cell of cellBands) flushCell(cell);
+  }
+
+  function setGlitchClass(cell: CellBand, on: boolean) {
+    if (cell.glitching === on) return;
+    cell.glitching = on;
+    cell.node.classList.toggle('glitching', on);
+    cell.dirty = true;
   }
 
   function resetGlitch(cell: CellBand) {
     cell.gx = cell.gy = cell.dip = 0;
-    cell.node.classList.remove('glitching');
-    cell.node.style.setProperty('--gx', '0');
-    cell.node.style.setProperty('--gy', '0');
-    cell.node.style.setProperty('--dip', '0');
-    cell.node.style.removeProperty('--cut-a');
-    cell.node.style.removeProperty('--cut-b');
-    cell.node.style.removeProperty('--slice-shift');
-    cell.node.style.removeProperty('--slice-show');
+    cell.cutA = 50;
+    cell.cutB = 50;
+    cell.sliceShift = 0;
+    cell.sliceShow = false;
+    setGlitchClass(cell, false);
+    cell.dirty = true;
   }
 
   function clearCells() {
@@ -101,24 +198,33 @@ export function soundtrack(audio: HTMLAudioElement): Soundtrack {
       cell.value = 0;
       cell.peak = 0;
       cell.hold = 0;
-      cell.node.style.removeProperty('font-variation-settings');
-      resetGlitch(cell);
+      cell.gx = 0;
+      cell.gy = 0;
+      cell.dip = 0;
+      cell.cutA = 50;
+      cell.cutB = 50;
+      cell.sliceShift = 0;
+      cell.sliceShow = false;
+      cell.glitching = false;
+      cell.fvs = '';
+      cell.dirty = false;
+      cell.node.classList.remove('glitching');
+      cell.node.style.cssText = '';
     }
   }
 
-  function axes(value: string) {
-    const read = (name: string) => {
-      const match = value.match(new RegExp(`["']${name}["']\\s+([-\\d.e+]+)`));
-      return match ? Number(match[1]) : undefined;
-    };
-    return { crsv: read('CRSV') ?? 0.5, slnt: read('slnt') ?? -4, elsh: read('ELSH') ?? 70, elxp: read('ELXP') ?? 5, wght: read('wght') ?? 160 };
+  function resetVisuals() {
+    bass = mid = high = 0;
+    publishBands();
+    clearCells();
   }
 
   // Each cell reads the ambient suspended font settings, then adds its own
   // spectral response: lows weight the 30, highs stretch and shape it.
   function updateCellAxes() {
     if (!dots) return;
-    const base = axes(getComputedStyle(dots).fontVariationSettings);
+    dotsStyle ??= getComputedStyle(dots);
+    const base = axes(dotsStyle.fontVariationSettings);
     for (const cell of cellBands) {
       const energy = cell.value;
       const tone = cell.tone;
@@ -126,49 +232,111 @@ export function soundtrack(audio: HTMLAudioElement): Soundtrack {
       const elsh = Math.max(0, Math.min(100, base.elsh + energy * (14 + 16 * tone)));
       const elxp = Math.max(0, Math.min(100, base.elxp + energy * (6 + 28 * Math.max(0, tone - 0.3))));
       const slnt = Math.max(-8, Math.min(0, base.slnt + (energy - 0.08) * (-2 + 3.4 * tone)));
-      cell.node.style.fontVariationSettings =
-        `'CRSV' ${base.crsv}, 'slnt' ${slnt.toFixed(2)}, 'ELSH' ${elsh.toFixed(1)}, 'ELXP' ${elxp.toFixed(1)}, 'wght' ${wght.toFixed(1)}`;
+      const fvs = `'CRSV' ${base.crsv}, 'slnt' ${slnt.toFixed(2)}, 'ELSH' ${elsh.toFixed(1)}, 'ELXP' ${elxp.toFixed(1)}, 'wght' ${wght.toFixed(1)}`;
+      if (fvs !== cell.fvs) {
+        cell.fvs = fvs;
+        cell.dirty = true;
+      }
     }
   }
 
-  function band(lo: number, hi: number) {
-    if (!analyser || !bins || !context) return 0;
-    const nyquist = context.sampleRate / 2;
-    const first = Math.max(1, Math.floor((lo / nyquist) * bins.length));
-    const lastBin = Math.max(first + 1, Math.min(bins.length, Math.ceil((hi / nyquist) * bins.length)));
-    let sum = 0;
-    for (let i = first; i < lastBin; i++) sum += bins[i];
-    return sum / ((lastBin - first) * 255);
+  function configureRanges(g: AudioGraph) {
+    const binCount = g.bins.length;
+    const sampleRate = g.context.sampleRate;
+    bassRange = makeRange(32, 150, sampleRate, binCount);
+    midRange = makeRange(220, 1800, sampleRate, binCount);
+    highRange = makeRange(2500, 9000, sampleRate, binCount);
+    for (const cell of cellBands) {
+      cell.range = makeRange(cell.lo, cell.hi, sampleRate, binCount);
+    }
+    rangesReady = true;
+  }
+
+  function ensureGraph(): AudioGraph | undefined {
+    if (graph) return graph;
+    if (disposed) return undefined;
+    let nextContext: AudioContext | undefined;
+    try {
+      const ctx = new AudioContext();
+      nextContext = ctx;
+      const nextSource = ctx.createMediaElementSource(audio);
+      const nextAnalyser = ctx.createAnalyser();
+      nextAnalyser.fftSize = 4096;
+      nextAnalyser.smoothingTimeConstant = 0.55;
+      nextAnalyser.minDecibels = -85;
+      nextAnalyser.maxDecibels = -15;
+      nextSource.connect(nextAnalyser);
+      const nextGain = ctx.createGain();
+      nextGain.gain.value = muted ? 0 : 1;
+      nextAnalyser.connect(nextGain);
+      nextGain.connect(ctx.destination);
+      const nextBins: Uint8Array<ArrayBuffer> = new Uint8Array(nextAnalyser.frequencyBinCount);
+      const nextPrefix = new Float32Array(nextBins.length + 1);
+      const nextGraph: AudioGraph = {
+        context: ctx,
+        source: nextSource,
+        analyser: nextAnalyser,
+        outputGain: nextGain,
+        bins: nextBins,
+        prefix: nextPrefix
+      };
+      graph = nextGraph;
+      context = ctx;
+      source = nextSource;
+      analyser = nextAnalyser;
+      outputGain = nextGain;
+      bins = nextBins;
+      prefix = nextPrefix;
+      audio.muted = false;
+      configureRanges(nextGraph);
+      ctx.addEventListener('statechange', syncAnalysis, { signal });
+      return nextGraph;
+    } catch {
+      try {
+        void nextContext?.close();
+      } catch {
+        // Ignore a failed teardown of a partial audio graph.
+      }
+      return undefined;
+    }
   }
 
   function tick(now: number) {
-    frame = 0;
-    if (audio.paused || audio.ended) {
-      bass = mid = high = 0;
-      setBands();
-      clearCells();
+    if (disposed) return;
+    const g = graph;
+    if (!g || !rangesReady) {
+      stopAnalysis();
       return;
     }
-    if (!analyser || !bins || !context || context.state !== 'running') {
-      if (context && context.state === 'suspended') void context.resume().catch(() => {});
-      frame = requestAnimationFrame(tick);
+    if (audio.paused || audio.ended) {
+      stopAnalysis();
+      resetVisuals();
+      return;
+    }
+    if (g.context.state !== 'running') {
+      if (g.context.state === 'suspended') void g.context.resume().catch(() => {});
+      stopAnalysis();
       return;
     }
 
-    analyser.getByteFrequencyData(bins);
+    const { analyser: node, bins: buffer, prefix: sums, context: audioContext } = g;
+    node.getByteFrequencyData(buffer);
+    sums[0] = 0;
+    for (let i = 0; i < buffer.length; i++) sums[i + 1] = sums[i] + buffer[i];
+
     const dt = Math.min(0.05, last ? (now - last) / 1000 : 0.016);
     last = now;
 
-    const rawBass = band(32, 150);
-    const rawMid = band(220, 1800);
-    const rawHigh = band(2500, 9000);
+    const rawBass = readRange(bassRange, sums);
+    const rawMid = readRange(midRange, sums);
+    const rawHigh = readRange(highRange, sums);
 
     if (!primed) {
       fastBass = slowBass = rawBass;
       fastMid = slowMid = rawMid;
       fastHigh = slowHigh = rawHigh;
       for (const cell of cellBands) {
-        const raw = band(cell.lo, cell.hi);
+        const raw = readRange(cell.range, sums);
         cell.fast = cell.slow = raw;
         cell.peak = 0;
       }
@@ -189,10 +357,10 @@ export function soundtrack(audio: HTMLAudioElement): Soundtrack {
     bass = approach(bass, targetBass, targetBass > bass ? 0.035 : 0.16, dt);
     mid = approach(mid, targetMid, targetMid > mid ? 0.035 : 0.16, dt);
     high = approach(high, targetHigh, targetHigh > high ? 0.035 : 0.16, dt);
-    setBands();
+    publishBands();
 
     for (const cell of cellBands) {
-      const raw = band(cell.lo, cell.hi);
+      const raw = readRange(cell.range, sums);
       cell.fast = approach(cell.fast, raw, 0.045, dt);
       cell.slow = approach(cell.slow, raw, 0.5, dt);
       const rise = Math.max(0, cell.fast - cell.slow);
@@ -208,12 +376,12 @@ export function soundtrack(audio: HTMLAudioElement): Soundtrack {
         const energy = cell.value;
         if (energy > 0.28 && Math.random() < dt * energy * energy * 4.0) {
           const roll = Math.random();
-          cell.node.classList.remove('glitching');
-          cell.node.style.removeProperty('--cut-a');
-          cell.node.style.removeProperty('--cut-b');
-          cell.node.style.removeProperty('--slice-shift');
-          cell.node.style.removeProperty('--slice-show');
+          cell.cutA = 50;
+          cell.cutB = 50;
+          cell.sliceShift = 0;
+          cell.sliceShow = false;
           cell.gx = cell.gy = cell.dip = 0;
+          setGlitchClass(cell, false);
 
           if (roll < 0.8) {
             // Most hits excise a slice from the middle of one 30. Half of those
@@ -221,28 +389,26 @@ export function soundtrack(audio: HTMLAudioElement): Soundtrack {
             const a = 8 + Math.random() * 64;
             const b = Math.min(94, a + 9 + Math.random() * 25);
             const redraw = roll >= 0.34;
-            cell.node.classList.add('glitching');
-            cell.node.style.setProperty('--cut-a', `${a.toFixed(1)}%`);
-            cell.node.style.setProperty('--cut-b', `${b.toFixed(1)}%`);
-            cell.node.style.setProperty('--slice-show', redraw ? '1' : '0');
+            cell.cutA = a;
+            cell.cutB = b;
+            cell.sliceShow = redraw;
+            setGlitchClass(cell, true);
             if (redraw) {
               const shift = Math.round((Math.random() * 2 - 1) * (3 + energy * 9));
-              cell.node.style.setProperty('--slice-shift', String(shift || 3));
+              cell.sliceShift = shift || 3;
             }
             cell.dip = Math.random() < 0.2 ? (0.1 + Math.random() * 0.35) : 0;
-            cell.node.style.setProperty('--dip', cell.dip.toFixed(2));
             cell.hold = 0.06 + Math.random() * 0.09;
+            cell.dirty = true;
           } else {
             cell.gx = Math.round((Math.random() * 2 - 1) * (1 + energy * 5));
             if (cell.gx === 0) cell.gx = 1;
             cell.gy = Math.random() < 0.18 ? Math.round((Math.random() * 2 - 1) * (1 + energy * 2.5)) : 0;
             cell.dip = Math.random() < 0.3 ? (0.12 + Math.random() * 0.42) * Math.min(1, energy + 0.25) : 0;
-            cell.node.style.setProperty('--gx', String(cell.gx));
-            cell.node.style.setProperty('--gy', String(cell.gy));
-            cell.node.style.setProperty('--dip', cell.dip.toFixed(2));
             cell.hold = 0.055 + Math.random() * 0.085;
+            cell.dirty = true;
           }
-        } else if (cell.gx || cell.gy || cell.dip || cell.node.classList.contains('glitching')) {
+        } else if (cell.gx || cell.gy || cell.dip || cell.glitching) {
           resetGlitch(cell);
         }
       }
@@ -253,64 +419,108 @@ export function soundtrack(audio: HTMLAudioElement): Soundtrack {
       axisClock = 0;
       updateCellAxes();
     }
+    flushCells();
+  }
 
-    frame = requestAnimationFrame(tick);
+  function stopAnalysis() {
+    unsubscribeFrame?.();
+    unsubscribeFrame = undefined;
+  }
+
+  function syncAnalysis() {
+    if (disposed || reduced.matches || audio.paused || audio.ended) {
+      stopAnalysis();
+      return;
+    }
+    const g = graph;
+    if (!g || !rangesReady || g.context.state !== 'running') {
+      stopAnalysis();
+      return;
+    }
+    if (!unsubscribeFrame) {
+      last = 0;
+      unsubscribeFrame = subscribeFrame(tick, () => getQuality().fps.ink);
+    }
   }
 
   function start() {
-    if (audio.paused) return;
+    if (disposed) return;
     last = 0;
     primed = false;
-    if (!frame) frame = requestAnimationFrame(tick);
+    syncAnalysis();
+  }
+
+  function pauseAnalysis() {
+    stopAnalysis();
+    resetVisuals();
   }
 
   audio.addEventListener('play', start, { signal });
   audio.addEventListener('playing', start, { signal });
-  audio.addEventListener('pause', () => {
-    cancelAnimationFrame(frame);
-    frame = 0;
-    bass = mid = high = 0;
-    setBands();
-    clearCells();
-  }, { signal });
+  audio.addEventListener('pause', pauseAnalysis, { signal });
+  audio.addEventListener('ended', pauseAnalysis, { signal });
 
-  const tryPlay = () => {
-    void context?.resume();
-    void audio.play().then(() => unlock.abort()).catch(() => {});
-  };
-  const firstGesture = ['pointerdown', 'keydown', 'touchstart'] as const;
-  for (const name of firstGesture) {
-    window.addEventListener(name, tryPlay, { signal: unlock.signal, passive: true });
+  function onReducedChange() {
+    if (reduced.matches) {
+      pauseAnalysis();
+    } else if (!audio.paused && !audio.ended) {
+      start();
+    }
   }
-  void context?.resume();
-  void audio.play().then(() => unlock.abort()).catch(() => {});
+  reduced.addEventListener('change', onReducedChange);
 
-  const setMuted = (muted: boolean) => {
-    if (outputGain && context) {
+  // Safari can allow muted media playback while Web Audio is still locked.
+  // Create and resume the graph inside a gesture, not a later play event.
+  const tryPlay = () => {
+    const g = ensureGraph();
+    const resume = g?.context.resume();
+    const play = audio.play();
+    void Promise.all([resume, play]).then(() => {
+      if (!g || g.context.state === 'running') unlock.abort();
+    }).catch(() => {});
+  };
+  for (const name of ['click', 'keydown'] as const) {
+    window.addEventListener(name, tryPlay, { signal: unlock.signal, capture: true });
+  }
+  audio.muted = true;
+  void audio.play().catch(() => {});
+
+  const setMuted = (next: boolean) => {
+    muted = next;
+    // Retry on every explicit unmute, including after an iOS interruption.
+    if (!muted) ensureGraph();
+    if (graph && outputGain && context) {
       // The gain sits after the analyser: analysis continues while speakers go silent.
       outputGain.gain.setTargetAtTime(muted ? 0 : 1, context.currentTime, 0.012);
+      audio.muted = false;
     } else {
       audio.muted = muted;
     }
+    if (!muted) tryPlay();
   };
 
   const destroy = () => {
+    disposed = true;
     events.abort();
     unlock.abort();
-    cancelAnimationFrame(frame);
-    frame = 0;
+    stopAnalysis();
+    reduced.removeEventListener('change', onReducedChange);
     audio.pause();
     source?.disconnect();
     analyser?.disconnect();
     outputGain?.disconnect();
     void context?.close();
-    for (const cell of cellBands) {
-      cell.node.style.removeProperty('font-variation-settings');
-      resetGlitch(cell);
-    }
-    root.style.removeProperty('--bass');
-    root.style.removeProperty('--mid');
-    root.style.removeProperty('--high');
+    graph = undefined;
+    context = undefined;
+    source = undefined;
+    analyser = undefined;
+    outputGain = undefined;
+    bins = undefined;
+    prefix = undefined;
+    rangesReady = false;
+    clearCells();
+    bass = mid = high = 0;
+    publishBands();
   };
 
   return { destroy, setMuted };

@@ -49,7 +49,20 @@ void main() {
   vec2 sd = distancesAt(p + drift * 1.4);
   float d = sd.x;
   float detailD = sd.y;
+
+  // Keep the edge about one backing pixel wide, independent of display density.
+  float aa = 0.65 / pixelRatio;
+  if (d > aa + 0.6) {
+    color = vec4(0.0);
+    return;
+  }
   float detailMode = 1.0 - smoothstep(-0.75, 0.75, detailD);
+  float fill = 1.0;
+  if (d >= -aa - 0.6) {
+    float rough = (noise(p * 0.72 + 4.0) - 0.5) * 1.5 + (noise(p * 1.55 + 9.0) - 0.5) * 0.9;
+    d += rough * mix(0.5, 0.2, detailMode);
+    fill = 1.0 - smoothstep(-aa, aa, d);
+  }
 
   // Monochrome fluid waves and grain stay inside the glyphs.
   float wave = 0.5 + 0.5 * noise(p * 0.045 + vec2(time * 0.28, -time * 0.2) + 5.0);
@@ -59,11 +72,6 @@ void main() {
   float interior = mix(flow, bands, 0.45);
   float fibre = noise(p * 0.62 + vec2(-time * 0.11, time * 0.09) + 17.0);
   float grain = hash(floor(p * 1.18) + floor(time * 3.0) * 13.0);
-  float rough = (noise(p * 0.72 + 4.0) - 0.5) * 1.5 + (noise(p * 1.55 + 9.0) - 0.5) * 0.9;
-  d += rough * mix(1.0, 0.62, detailMode);
-
-  // Feathered boundary, fully opaque inside.
-  float fill = 1.0 - smoothstep(-1.05, 1.15, d);
   float erode = smoothstep(0.22, 0.64, fibre * 0.55 + grain * 0.4 + wave * 0.25);
   float shadeHeading = (0.6 + 0.4 * interior) * (0.7 + 0.3 * erode);
   // Details get a cleaner, brighter fill so the smaller grain stays readable.
@@ -71,8 +79,11 @@ void main() {
   float shade = mix(shadeHeading, shadeDetail, detailMode);
 
   // The moving coloured ink wave tints the white only where it crosses.
-  float sweep = noise(p * 0.0042 + vec2(time * 0.115, -time * 0.075) + 27.0) * 0.65
-              + noise(p * 0.009 - vec2(time * 0.08, time * 0.05) + 44.0) * 0.35;
+  float sweep = 0.0;
+  if (detailMode < 1.0) {
+    sweep = noise(p * 0.0042 + vec2(time * 0.115, -time * 0.075) + 27.0) * 0.65
+          + noise(p * 0.009 - vec2(time * 0.08, time * 0.05) + 44.0) * 0.35;
+  }
   // Keep the details outside the headline permanently white.
   float overlap = (1.0 - detailMode) * smoothstep(0.455, 0.7, sweep);
   vec3 ink = mix(dye, highlight, 0.58 + 0.35 * interior);
@@ -80,18 +91,5 @@ void main() {
 
   float alpha = clamp(fill * edgeFade, 0.0, 1.0);
   vec3 rgb = paper * shade;
-
-  // Intermittent, subtle shade behind the details only. A drifting noise field
-  // turns it on every so often; it can stay weak when the moment is busy.
-  float presenceNoise = noise(p * 0.015 + vec2(time * 0.07, -time * 0.05) + 17.0) * 0.7
-                      + noise(p * 0.04 - vec2(time * 0.055, time * 0.04) + 4.0) * 0.3;
-  float presence = smoothstep(0.3, 0.58, presenceNoise);
-  float shadowMask = 1.0 - smoothstep(0.0, 36.0, max(detailD, 0.0));
-  float shadow = shadowMask * presence * 0.24 * edgeFade;
-  // The shade is a dim sample of the same dye/highlight ramp that colours the
-  // background 30s, soft enough to sit behind the text instead of haloing it.
-  vec3 shadeTint = mix(dye, highlight, clamp(presenceNoise, 0.0, 1.0)) * 0.2;
-  float outAlpha = alpha + (1.0 - alpha) * shadow;
-  vec3 premul = rgb * alpha + shadeTint * ((1.0 - alpha) * shadow);
-  color = vec4(premul, outAlpha);
+  color = vec4(rgb * alpha, alpha);
 }

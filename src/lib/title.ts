@@ -1,5 +1,7 @@
 /// <reference types="vite/client" />
 import fragment from './title.frag?raw';
+import { getQuality } from './quality';
+import { subscribeFrame } from './scheduler';
 
 // One full-screen triangle; all the work happens in the title's texel region.
 const vertex = `#version 300 es
@@ -31,8 +33,12 @@ function createProgram(gl: WebGL2RenderingContext) {
 }
 
 // Distance to the nearest zero in a binary grid, two-pass chamfer transform.
-function chamfer(dist: Float32Array, width: number, height: number) {
+async function chamfer(dist: Float32Array, width: number, height: number, yieldIfBusy: () => Promise<void> | undefined) {
   for (let y = 0; y < height; y++) {
+    if (y % 32 === 0) {
+      const pause = yieldIfBusy();
+      if (pause) await pause;
+    }
     const row = y * width;
     for (let x = 0; x < width; x++) {
       const i = row + x;
@@ -49,6 +55,10 @@ function chamfer(dist: Float32Array, width: number, height: number) {
     }
   }
   for (let y = height - 1; y >= 0; y--) {
+    if (y % 32 === 0) {
+      const pause = yieldIfBusy();
+      if (pause) await pause;
+    }
     const row = y * width;
     for (let x = width - 1; x >= 0; x--) {
       const i = row + x;
@@ -76,7 +86,7 @@ type Block = {
 };
 type TitleMap = { texture: WebGLTexture; region: [number, number, number, number]; edgePad: number };
 
-function createTitleMap(gl: WebGL2RenderingContext, title: HTMLHeadingElement, extras: HTMLElement[]): TitleMap | undefined {
+async function createTitleMap(gl: WebGL2RenderingContext, title: HTMLHeadingElement, extras: HTMLElement[], disposed: () => boolean): Promise<TitleMap | undefined> {
   const titleRect = title.getBoundingClientRect();
   const titleStyle = getComputedStyle(title);
   const titleSize = parseFloat(titleStyle.fontSize);
@@ -125,7 +135,7 @@ function createTitleMap(gl: WebGL2RenderingContext, title: HTMLHeadingElement, e
   const y = top - pad;
   const cssWidth = right - left + pad * 2;
   const cssHeight = bottom - top + pad * 2;
-  const scale = Math.min(2, 900 / Math.max(cssWidth, cssHeight));
+  const scale = Math.min(2, Math.sqrt(1_600_000 / (cssWidth * cssHeight)));
   const width = Math.max(8, Math.ceil(cssWidth * scale));
   const height = Math.max(8, Math.ceil(cssHeight * scale));
 
@@ -172,38 +182,43 @@ function createTitleMap(gl: WebGL2RenderingContext, title: HTMLHeadingElement, e
 
   const count = width * height;
 
-  function sdfFrom(target: CanvasRenderingContext2D): Uint8Array {
+  // Share scratch buffers across masks and yield between short batches so the
+  // intro and the skip button stay responsive even on slower phones.
+  const outside = new Float32Array(count);
+  const inside = new Float32Array(count);
+  const data = new Uint8Array(count * 2);
+  let deadline = performance.now() + 5;
+  function yieldIfBusy() {
+    if (performance.now() < deadline) return;
+    return new Promise<void>(resolve => setTimeout(() => {
+      deadline = performance.now() + 5;
+      resolve();
+    }, 0));
+  }
+
+  async function writeChannel(target: CanvasRenderingContext2D, channel: number) {
     const alpha = target.getImageData(0, 0, width, height).data;
-    const outside = new Float32Array(count);
-    const inside = new Float32Array(count);
-    const infinity = 1e6;
     for (let i = 0; i < count; i++) {
       const solid = alpha[i * 4 + 3] > 127;
-      outside[i] = solid ? 0 : infinity;
-      inside[i] = solid ? infinity : 0;
+      outside[i] = solid ? 0 : 1e6;
+      inside[i] = solid ? 1e6 : 0;
     }
-    chamfer(outside, width, height);
-    chamfer(inside, width, height);
-
-    const data = new Uint8Array(count);
+    await chamfer(outside, width, height, yieldIfBusy);
+    if (disposed()) return;
+    await chamfer(inside, width, height, yieldIfBusy);
+    if (disposed()) return;
     for (let i = 0; i < count; i++) {
       const solid = alpha[i * 4 + 3] > 127;
       const distance = (solid ? -(inside[i] - 0.5) : outside[i] - 0.5) / scale;
       const normalized = Math.max(0, Math.min(1, distance / (MAX_DISTANCE * 2) + 0.5));
-      data[i] = Math.round(normalized * 255);
+      data[i * 2 + channel] = Math.round(normalized * 255);
     }
-    return data;
   }
 
-  const red = sdfFrom(ctx);
-  const green = sdfFrom(detailCtx);
-  const data = new Uint8Array(count * 4);
-  for (let i = 0; i < count; i++) {
-    data[i * 4] = red[i];
-    data[i * 4 + 1] = green[i];
-    data[i * 4 + 2] = 0;
-    data[i * 4 + 3] = 255;
-  }
+  await writeChannel(ctx, 0);
+  if (disposed()) return;
+  await writeChannel(detailCtx, 1);
+  if (disposed()) return;
 
   const texture = gl.createTexture();
   if (!texture) return;
@@ -213,7 +228,7 @@ function createTitleMap(gl: WebGL2RenderingContext, title: HTMLHeadingElement, e
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, width, height, 0, gl.RG, gl.UNSIGNED_BYTE, data);
   return { texture, region: [x, y, cssWidth, cssHeight], edgePad: pad };
 }
 
@@ -237,127 +252,229 @@ function render(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, title: HT
   gl.clear(gl.COLOR_BUFFER_BIT);
 
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const start = performance.now();
   let map: TitleMap | undefined;
   let disposed = false;
-  let version = 0;
-  let frame = 0;
+  let stopFrame: (() => void) | undefined;
   let buildFrame = 0;
-  let lastDraw = 0;
+  let building = false;
+  let pendingBuild = false;
+  let rasterizing = false;
   let cleared = true;
-  const start = performance.now();
+  let cssWidth = 0, cssHeight = 0, pixelWidth = 0, pixelHeight = 0;
+
+  const bindMap = () => {
+    if (!map) return;
+    gl.useProgram(program);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, map.texture);
+    gl.uniform4f(uRegion, ...map.region);
+    gl.uniform1f(uEdgePad, map.edgePad);
+  };
 
   const draw = (now: number) => {
-    if (!title.classList.contains('visible')) {
+    if (disposed) return;
+    if (!map) {
       if (!cleared) {
         gl.clear(gl.COLOR_BUFFER_BIT);
         cleared = true;
       }
       return;
     }
-    cleared = false;
-    if (!map) {
-      gl.clear(gl.COLOR_BUFFER_BIT);
-      return;
-    }
-    gl.useProgram(program);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, map.texture);
-    gl.uniform4f(uRegion, ...map.region);
-    gl.uniform1f(uEdgePad, map.edgePad);
     gl.uniform1f(uTime, reduced.matches ? 0 : (now - start) / 1000);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    cleared = false;
+  };
+
+  const resizeCanvas = () => {
+    if (disposed) return;
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    if (!width || !height) return;
+    // Reduce animation frequency under load, not text resolution.
+    const scale = Math.min(devicePixelRatio, 2, Math.sqrt(2_100_000 / (width * height)));
+    const nextWidth = Math.max(1, Math.round(width * scale));
+    const nextHeight = Math.max(1, Math.round(height * scale));
+    if (width !== cssWidth || height !== cssHeight || nextWidth !== pixelWidth || nextHeight !== pixelHeight) {
+      cssWidth = width;
+      cssHeight = height;
+      pixelWidth = nextWidth;
+      pixelHeight = nextHeight;
+      canvas.width = nextWidth;
+      canvas.height = nextHeight;
+      gl.viewport(0, 0, nextWidth, nextHeight);
+      gl.uniform2f(uResolution, width, height);
+      gl.uniform1f(uPixelRatio, nextWidth / width);
+      cleared = true;
+    }
+    draw(performance.now());
   };
 
   async function buildMap() {
-    const id = ++version;
-    const style = getComputedStyle(title);
+    if (disposed || building) return;
+    building = true;
     try {
-      await document.fonts.load(`${style.fontStyle} ${style.fontWeight} 16px ${style.fontFamily}`);
+      const style = getComputedStyle(title);
+      try {
+        await document.fonts.load(`${style.fontStyle} ${style.fontWeight} 16px ${style.fontFamily}`);
+      } catch {
+        // Fall back to the current face if the font loader rejects a shorthand.
+      }
+      await document.fonts.ready;
     } catch {
-      // Fall back to the current face if the font loader rejects a shorthand.
+      // Continue with whatever face the browser has.
     }
-    await document.fonts.ready;
-    if (disposed || id !== version) return;
-    const next = createTitleMap(gl, title, extras);
-    if (disposed || id !== version) {
+    if (disposed) {
+      building = false;
+      return;
+    }
+    rasterizing = true;
+    const next = await createTitleMap(gl, title, extras, () => disposed);
+    rasterizing = false;
+    if (disposed) {
       if (next) gl.deleteTexture(next.texture);
+      building = false;
       return;
     }
     if (map) gl.deleteTexture(map.texture);
     map = next;
-    if (!map) gl.clear(gl.COLOR_BUFFER_BIT);
+    if (map) {
+      bindMap();
+      cleared = false;
+    } else {
+      cleared = true;
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    }
+    syncLoop();
+    draw(performance.now());
+    if (map && !canvas.hasAttribute('data-ready')) canvas.setAttribute('data-ready', '');
+    building = false;
+    if (pendingBuild) {
+      pendingBuild = false;
+      scheduleMap();
+    }
   }
 
   function scheduleMap() {
-    cancelAnimationFrame(buildFrame);
-    buildFrame = requestAnimationFrame(() => { void buildMap(); });
-  }
-
-  function animate(now: number) {
-    // The light moves slowly; thinning the redraw rate keeps mobile GPU load low.
-    if (now - lastDraw >= 1000 / 30 - 1) {
-      draw(now);
-      lastDraw = now;
+    if (disposed) return;
+    if (building) {
+      // Before rasterization begins, the pending font wait already covers resize.
+      pendingBuild = rasterizing;
+      return;
     }
-    frame = requestAnimationFrame(animate);
+    if (buildFrame) return;
+    buildFrame = requestAnimationFrame(() => {
+      buildFrame = 0;
+      void buildMap();
+    });
   }
 
-  function resizeCanvas() {
-    const width = canvas.clientWidth;
-    const height = canvas.clientHeight;
-    if (!width || !height) return;
-    const scale = Math.min(1.5, Math.sqrt(900_000 / (width * height)));
-    canvas.width = Math.round(width * scale);
-    canvas.height = Math.round(height * scale);
-    gl.viewport(0, 0, canvas.width, canvas.height);
-    gl.uniform2f(uResolution, width, height);
-    gl.uniform1f(uPixelRatio, canvas.width / width);
-    cleared = false;
+  function syncLoop() {
+    if (disposed) return;
+    if (reduced.matches || !map || !title.classList.contains('visible')) {
+      stopFrame?.();
+      stopFrame = undefined;
+    } else if (!stopFrame) {
+      stopFrame = subscribeFrame(draw, () => getQuality().fps.title);
+    }
+  }
+
+  const onReducedChange = () => {
+    if (disposed) return;
+    if (reduced.matches) {
+      stopFrame?.();
+      stopFrame = undefined;
+    } else {
+      syncLoop();
+    }
     draw(performance.now());
-  }
+  };
 
+  const onTitleResize = () => scheduleMap();
+
+  // Prepaint once while transparent; only animate after the intro ends.
+  const visibilityObserver = new MutationObserver(syncLoop);
+  visibilityObserver.observe(title, { attributes: true, attributeFilter: ['class'] });
   const canvasObserver = new ResizeObserver(resizeCanvas);
-  const titleObserver = new ResizeObserver(scheduleMap);
-  canvasObserver.observe(canvas);
+  const titleObserver = new ResizeObserver(onTitleResize);
   titleObserver.observe(title);
   for (const extra of extras) titleObserver.observe(extra);
-  window.addEventListener('resize', scheduleMap);
-  reduced.addEventListener('change', scheduleMap);
-  scheduleMap();
+  canvasObserver.observe(canvas);
+  window.addEventListener('resize', onTitleResize);
+  reduced.addEventListener('change', onReducedChange);
   resizeCanvas();
-  frame = requestAnimationFrame(animate);
+  scheduleMap();
 
   return () => {
     disposed = true;
-    cancelAnimationFrame(frame);
-    cancelAnimationFrame(buildFrame);
+    stopFrame?.();
+    stopFrame = undefined;
+    if (buildFrame) {
+      cancelAnimationFrame(buildFrame);
+      buildFrame = 0;
+    }
+    visibilityObserver.disconnect();
     canvasObserver.disconnect();
     titleObserver.disconnect();
-    window.removeEventListener('resize', scheduleMap);
-    reduced.removeEventListener('change', scheduleMap);
-    if (map) gl.deleteTexture(map.texture);
+    window.removeEventListener('resize', onTitleResize);
+    reduced.removeEventListener('change', onReducedChange);
+    if (map) {
+      gl.deleteTexture(map.texture);
+      map = undefined;
+    }
     gl.deleteProgram(program);
   };
 }
 
 export function titleLayer(canvas: HTMLCanvasElement, heading: HTMLHeadingElement, palette: number[]) {
-  const gl = canvas.getContext('webgl2', { alpha: true, antialias: false, depth: false });
-  if (!gl) return;
-
   const extras = Array.from(heading.parentElement?.querySelectorAll<HTMLElement>('[data-title-block]') ?? []);
-  let stop = render(canvas, gl, heading, extras, palette);
-  if (!stop) return;
-  const lost = (event: Event) => {
-    event.preventDefault();
+  let gl: WebGL2RenderingContext | undefined;
+  let stop: (() => void) | undefined;
+  let contextBound = false;
+  let disposed = false;
+
+
+  function ensureContext() {
+    if (gl) return gl;
+    gl = canvas.getContext('webgl2', { alpha: true, antialias: false, depth: false }) ?? undefined;
+    if (gl && !contextBound) {
+      canvas.addEventListener('webglcontextlost', lost);
+      canvas.addEventListener('webglcontextrestored', restore);
+      contextBound = true;
+    }
+    return gl;
+  }
+
+  function start() {
+    if (disposed || stop) return;
+    const context = ensureContext();
+    if (!context) return;
+    stop = render(canvas, context, heading, extras, palette);
+  }
+
+  function pause() {
     stop?.();
     stop = undefined;
-  };
-  const restore = () => { stop = render(canvas, gl, heading, extras, palette); };
-  canvas.addEventListener('webglcontextlost', lost);
-  canvas.addEventListener('webglcontextrestored', restore);
+  }
+
+  function lost(event: Event) {
+    event.preventDefault();
+    pause();
+  }
+
+  function restore() {
+    start();
+  }
+
+  start();
+
   return () => {
-    canvas.removeEventListener('webglcontextlost', lost);
-    canvas.removeEventListener('webglcontextrestored', restore);
-    stop?.();
+    disposed = true;
+    if (contextBound) {
+      canvas.removeEventListener('webglcontextlost', lost);
+      canvas.removeEventListener('webglcontextrestored', restore);
+      contextBound = false;
+    }
+    pause();
   };
 }
