@@ -4,6 +4,7 @@
   import { ink } from '../lib/ink';
   import { soundtrack, type Soundtrack } from '../lib/music';
   import { tilt } from '../lib/tilt';
+  import { pickTrack, trackSource } from '../lib/tracks';
 
   const title = 'tim\nmarv';
   const dotCells = Array.from({ length: 24 }, (_, index) => index);
@@ -30,6 +31,10 @@
   onMount(() => {
     if (prefersReducedMotion.current) playing = false;
     if (!track) return;
+    const selected = pickTrack();
+    const source = selected && trackSource(selected, (type) => track.canPlayType(type));
+    if (!source) return;
+    track.src = source;
     const player = soundtrack(track);
     sound = player;
     player.setMuted(muted);
@@ -115,7 +120,7 @@
     <span>password: tba</span>
   </p>
   <!-- svelte-ignore a11y_media_has_caption -->
-  <audio bind:this={track} src="./music/careless.mp3" loop preload="auto" playsinline></audio>
+  <audio bind:this={track} loop preload="auto" playsinline></audio>
   {#if playing}
     <button class="skip" type="button" aria-label="Skip birthday intro" onclick={finish} onwheel={finish}></button>
   {/if}
