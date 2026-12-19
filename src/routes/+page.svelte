@@ -1,4 +1,5 @@
 <script lang="ts">
+  import sponsorLogo from "../lib/deutz-krueger.svg";
   import { onMount } from "svelte";
   import { prefersReducedMotion } from "svelte/motion";
   import { ink } from "../lib/ink";
@@ -225,6 +226,35 @@
       {/if}
     </svg>
   </button>
+  <svg width="0" height="0" aria-hidden="true" style="position: absolute">
+    <filter id="credit-grain" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.75" numOctaves="2" />
+      <feColorMatrix type="saturate" values="0" />
+      <feComponentTransfer>
+        <feFuncR type="linear" slope="3" intercept="-1" />
+        <feFuncG type="linear" slope="3" intercept="-1" />
+        <feFuncB type="linear" slope="3" intercept="-1" />
+        <feFuncA type="linear" slope="0" intercept="1" />
+      </feComponentTransfer>
+      <feComposite
+        in2="SourceGraphic"
+        operator="arithmetic"
+        k1="0.35"
+        k3="0.65"
+      />
+    </filter>
+  </svg>
+  <a
+    class="sponsor"
+    class:visible={!playing}
+    href="https://deutzkrueger.de"
+    target="_blank"
+    rel="noopener noreferrer"
+    aria-label="sponsored by Deutz & Krüger"
+  >
+    <span>sponsored by</span>
+    <img src={sponsorLogo} alt="" />
+  </a>
 </main>
 
 <style>
@@ -400,15 +430,20 @@
 
   /* Layout sources for the smaller lines; the WebGL title layer draws them too. */
   .details,
+  .notes,
+  .sponsor {
+    font-family: "ABC Areal", sans-serif;
+    font-weight: 700;
+    letter-spacing: 0.005em;
+  }
+
+  .details,
   .notes {
     margin: 0;
     visibility: hidden;
     color: transparent;
-    font-family: "ABC Areal", sans-serif;
-    font-weight: 700;
     font-size: var(--detail-size);
     line-height: calc(var(--title-size) * 1.72 / 3);
-    letter-spacing: 0.005em;
     pointer-events: none;
   }
 
@@ -491,6 +526,36 @@
     color: white;
     background: rgb(0 0 0 / 85%);
     border: 1px solid rgb(255 255 255 / 55%);
+  }
+
+  .sponsor {
+    position: absolute;
+    right: calc(clamp(20px, 2.5vw, 56px) + env(safe-area-inset-right));
+    bottom: calc(14px + env(safe-area-inset-bottom));
+    display: flex;
+    align-items: center;
+    gap: 0.65em;
+    min-height: 44px;
+    font-size: clamp(15px, 0.9vw, 18px);
+    filter: url(#credit-grain);
+    line-height: 1.22;
+    color: #929292;
+    text-decoration: none;
+    visibility: hidden;
+  }
+
+  .sponsor.visible {
+    visibility: visible;
+  }
+
+  .sponsor img {
+    width: 2em;
+    height: auto;
+    aspect-ratio: 709 / 538;
+  }
+
+  .motion ~ .sponsor {
+    right: calc(72px + env(safe-area-inset-right));
   }
 
   .motion {
