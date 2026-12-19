@@ -12,5 +12,5 @@
 - [x] Should toggle mute on common keybinds like 'm' or 'esc'
 - [ ] Or maybe track selection?
 - [x] Is this slop? - no
-- [ ] Integrate intro with main part
+- [x] Integrate intro with main part
 - [ ] Maybe mute before FFT afterall to make it "party mode"

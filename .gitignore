@@ -6,3 +6,5 @@ build/
 .env.*
 !.env.example
 .codegraph
+.worktrees/
+*.png
