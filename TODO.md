@@ -14,3 +14,4 @@
 - [x] Is this slop? - no
 - [x] Integrate intro with main part
 - [ ] Maybe mute before FFT afterall to make it "party mode"
+- [ ] Add OG image
