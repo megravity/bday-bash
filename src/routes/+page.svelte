@@ -155,7 +155,7 @@
       <span>9pm - late</span>
       <span>free entry, drink plenty</span>
       <span>cash only @ the bar</span>
-      <span>bring your +1's</span>
+      <span>bring your loved ones</span>
     </p>
   </div>
   <!-- svelte-ignore a11y_media_has_caption -->
@@ -306,7 +306,7 @@
     position: absolute;
     /* Allow for subpixel rounding of the six glyph advances. */
     inset: calc(-5 * 100vw / 1728) -1px 0 0;
-    color: #a2a2a2ea;
+    color: #929292ea;
     display: grid;
     grid-template-columns: repeat(3, 1fr);
     --type-size: calc(100vw * 480 / 1728);
