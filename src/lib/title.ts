@@ -66,29 +66,49 @@ function chamfer(dist: Float32Array, width: number, height: number) {
   }
 }
 
-type TitleMap = { texture: WebGLTexture; region: [number, number, number, number]; tintLimit: number };
+type LinePosition = { left: number; top: number };
+type Block = {
+  lines: string[];
+  rect: DOMRect;
+  style: CSSStyleDeclaration;
+  positions?: LinePosition[];
+  detail: boolean;
+};
+type TitleMap = { texture: WebGLTexture; region: [number, number, number, number]; edgePad: number };
 
-function createTitleMap(gl: WebGL2RenderingContext, title: HTMLHeadingElement, details: HTMLElement | null): TitleMap | undefined {
+function createTitleMap(gl: WebGL2RenderingContext, title: HTMLHeadingElement, extras: HTMLElement[]): TitleMap | undefined {
   const titleRect = title.getBoundingClientRect();
   const titleStyle = getComputedStyle(title);
   const titleSize = parseFloat(titleStyle.fontSize);
   if (!(titleRect.width > 0 && titleRect.height > 0 && titleSize > 0)) return;
 
-  let detailTop: number | undefined;
-  const blocks: { lines: string[]; rect: DOMRect; style: CSSStyleDeclaration }[] = [
+  const blocks: Block[] = [
     {
       lines: (title.textContent ?? '').replace(/^\n+|\n+$/g, '').split('\n'),
       rect: titleRect,
-      style: titleStyle
+      style: titleStyle,
+      detail: false
     }
   ];
-  if (details) {
-    const rect = details.getBoundingClientRect();
-    const spans = Array.from(details.querySelectorAll('span'), (span) => span.textContent ?? '');
-    if (rect.width > 0 && rect.height > 0) {
-      detailTop = rect.top;
-      blocks.push({ lines: spans.length ? spans : [details.textContent ?? ''], rect, style: getComputedStyle(details) });
-    }
+
+  for (const extra of extras) {
+    const rect = extra.getBoundingClientRect();
+    if (!(rect.width > 0 && rect.height > 0)) continue;
+    const spans = Array.from(extra.querySelectorAll('span'));
+    const positions = spans.map((span) => {
+      const box = span.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(span);
+      const text = range.getBoundingClientRect();
+      return { left: text.width > 0 ? text.left : box.left, top: box.top };
+    });
+    blocks.push({
+      lines: spans.length ? spans.map((span) => span.textContent ?? '') : [extra.textContent ?? ''],
+      rect,
+      style: getComputedStyle(extra),
+      positions: positions.length ? positions : undefined,
+      detail: true
+    });
   }
 
   let left = titleRect.left, top = titleRect.top, right = titleRect.right, bottom = titleRect.bottom;
@@ -109,51 +129,79 @@ function createTitleMap(gl: WebGL2RenderingContext, title: HTMLHeadingElement, d
   const width = Math.max(8, Math.ceil(cssWidth * scale));
   const height = Math.max(8, Math.ceil(cssHeight * scale));
 
-  const mask = document.createElement('canvas');
-  mask.width = width;
-  mask.height = height;
-  const ctx = mask.getContext('2d', { willReadFrequently: true });
-  if (!ctx) return;
+  function maskContext() {
+    const mask = document.createElement('canvas');
+    mask.width = width;
+    mask.height = height;
+    const ctx = mask.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return;
+    ctx.fillStyle = '#fff';
+    ctx.textBaseline = 'alphabetic';
+    return ctx;
+  }
+  const ctx = maskContext();
+  const detailCtx = maskContext();
+  if (!ctx || !detailCtx) return;
 
-  ctx.fillStyle = '#fff';
-  ctx.textBaseline = 'alphabetic';
-
-  for (const block of blocks) {
+  function drawBlock(target: CanvasRenderingContext2D, block: Block) {
     const fontSize = parseFloat(block.style.fontSize);
     const lineHeight = parseFloat(block.style.lineHeight);
-    ctx.font = `${block.style.fontStyle} ${block.style.fontWeight} ${fontSize * scale}px ${block.style.fontFamily}`;
+    target.font = `${block.style.fontStyle} ${block.style.fontWeight} ${fontSize * scale}px ${block.style.fontFamily}`;
     const tracking = parseFloat(block.style.letterSpacing);
-    ctx.letterSpacing = Number.isFinite(tracking) ? `${tracking * scale}px` : '0px';
+    target.letterSpacing = Number.isFinite(tracking) ? `${tracking * scale}px` : '0px';
 
-    const probe = ctx.measureText('Mg');
+    const probe = target.measureText('Mg');
     const ascent = probe.fontBoundingBoxAscent ?? fontSize * scale * 0.8;
     const descent = probe.fontBoundingBoxDescent ?? fontSize * scale * 0.2;
     const lineBox = lineHeight * scale;
     const halfLeading = (lineBox - (ascent + descent)) / 2;
     block.lines.forEach((line, index) => {
-      ctx.fillText(line, (block.rect.left - x) * scale, (block.rect.top - y) * scale + index * lineBox + halfLeading + ascent);
+      const pos = block.positions?.[index];
+      const lineLeft = pos?.left ?? block.rect.left;
+      const baseline = pos
+        ? (pos.top - y) * scale + halfLeading + ascent
+        : (block.rect.top - y) * scale + index * lineBox + halfLeading + ascent;
+      target.fillText(line, (lineLeft - x) * scale, baseline);
     });
   }
 
-  const alpha = ctx.getImageData(0, 0, width, height).data;
-  const count = width * height;
-  const outside = new Float32Array(count);
-  const inside = new Float32Array(count);
-  const infinity = 1e6;
-  for (let i = 0; i < count; i++) {
-    const solid = alpha[i * 4 + 3] > 127;
-    outside[i] = solid ? 0 : infinity;
-    inside[i] = solid ? infinity : 0;
+  for (const block of blocks) {
+    drawBlock(ctx, block);
+    if (block.detail) drawBlock(detailCtx, block);
   }
-  chamfer(outside, width, height);
-  chamfer(inside, width, height);
 
+  const count = width * height;
+
+  function sdfFrom(target: CanvasRenderingContext2D): Uint8Array {
+    const alpha = target.getImageData(0, 0, width, height).data;
+    const outside = new Float32Array(count);
+    const inside = new Float32Array(count);
+    const infinity = 1e6;
+    for (let i = 0; i < count; i++) {
+      const solid = alpha[i * 4 + 3] > 127;
+      outside[i] = solid ? 0 : infinity;
+      inside[i] = solid ? infinity : 0;
+    }
+    chamfer(outside, width, height);
+    chamfer(inside, width, height);
+
+    const data = new Uint8Array(count);
+    for (let i = 0; i < count; i++) {
+      const solid = alpha[i * 4 + 3] > 127;
+      const distance = (solid ? -(inside[i] - 0.5) : outside[i] - 0.5) / scale;
+      const normalized = Math.max(0, Math.min(1, distance / (MAX_DISTANCE * 2) + 0.5));
+      data[i] = Math.round(normalized * 255);
+    }
+    return data;
+  }
+
+  const red = sdfFrom(ctx);
+  const green = sdfFrom(detailCtx);
   const data = new Uint8Array(count * 4);
   for (let i = 0; i < count; i++) {
-    const solid = alpha[i * 4 + 3] > 127;
-    const distance = (solid ? -(inside[i] - 0.5) : outside[i] - 0.5) / scale;
-    const normalized = Math.max(0, Math.min(1, distance / (MAX_DISTANCE * 2) + 0.5));
-    data[i * 4] = Math.round(normalized * 255);
+    data[i * 4] = red[i];
+    data[i * 4 + 1] = green[i];
+    data[i * 4 + 2] = 0;
     data[i * 4 + 3] = 255;
   }
 
@@ -166,11 +214,10 @@ function createTitleMap(gl: WebGL2RenderingContext, title: HTMLHeadingElement, d
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
-  const tintLimit = detailTop !== undefined ? (titleRect.bottom + detailTop) / 2 : 1e6;
-  return { texture, region: [x, y, cssWidth, cssHeight], tintLimit };
+  return { texture, region: [x, y, cssWidth, cssHeight], edgePad: pad };
 }
 
-function render(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, title: HTMLHeadingElement, details: HTMLElement | null, palette: number[]) {
+function render(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, title: HTMLHeadingElement, extras: HTMLElement[], palette: number[]) {
   const program = createProgram(gl);
   if (!program) return;
   gl.useProgram(program);
@@ -179,7 +226,7 @@ function render(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, title: HT
   const uResolution = gl.getUniformLocation(program, 'resolution');
   const uPixelRatio = gl.getUniformLocation(program, 'pixelRatio');
   const uRegion = gl.getUniformLocation(program, 'region');
-  const uTintLimit = gl.getUniformLocation(program, 'tintLimit');
+  const uEdgePad = gl.getUniformLocation(program, 'edgePad');
   const uTime = gl.getUniformLocation(program, 'time');
   gl.uniform3fv(gl.getUniformLocation(program, 'dye'), palette.slice(0, 3));
   gl.uniform3fv(gl.getUniformLocation(program, 'highlight'), palette.slice(3));
@@ -216,7 +263,7 @@ function render(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, title: HT
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, map.texture);
     gl.uniform4f(uRegion, ...map.region);
-    gl.uniform1f(uTintLimit, map.tintLimit);
+    gl.uniform1f(uEdgePad, map.edgePad);
     gl.uniform1f(uTime, reduced.matches ? 0 : (now - start) / 1000);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   };
@@ -231,7 +278,7 @@ function render(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, title: HT
     }
     await document.fonts.ready;
     if (disposed || id !== version) return;
-    const next = createTitleMap(gl, title, details);
+    const next = createTitleMap(gl, title, extras);
     if (disposed || id !== version) {
       if (next) gl.deleteTexture(next.texture);
       return;
@@ -273,7 +320,7 @@ function render(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, title: HT
   const titleObserver = new ResizeObserver(scheduleMap);
   canvasObserver.observe(canvas);
   titleObserver.observe(title);
-  if (details) titleObserver.observe(details);
+  for (const extra of extras) titleObserver.observe(extra);
   window.addEventListener('resize', scheduleMap);
   reduced.addEventListener('change', scheduleMap);
   scheduleMap();
@@ -297,15 +344,15 @@ export function titleLayer(canvas: HTMLCanvasElement, heading: HTMLHeadingElemen
   const gl = canvas.getContext('webgl2', { alpha: true, antialias: false, depth: false });
   if (!gl) return;
 
-  const details = heading.parentElement?.querySelector<HTMLElement>('.details') ?? null;
-  let stop = render(canvas, gl, heading, details, palette);
+  const extras = Array.from(heading.parentElement?.querySelectorAll<HTMLElement>('[data-title-block]') ?? []);
+  let stop = render(canvas, gl, heading, extras, palette);
   if (!stop) return;
   const lost = (event: Event) => {
     event.preventDefault();
     stop?.();
     stop = undefined;
   };
-  const restore = () => { stop = render(canvas, gl, heading, details, palette); };
+  const restore = () => { stop = render(canvas, gl, heading, extras, palette); };
   canvas.addEventListener('webglcontextlost', lost);
   canvas.addEventListener('webglcontextrestored', restore);
   return () => {

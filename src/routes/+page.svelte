@@ -1,29 +1,30 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
-  import { prefersReducedMotion } from 'svelte/motion';
-  import { ink } from '../lib/ink';
-  import { soundtrack, type Soundtrack } from '../lib/music';
-  import { tilt } from '../lib/tilt';
-  import { pickTrack, trackSource } from '../lib/tracks';
+  import { onMount } from "svelte";
+  import { prefersReducedMotion } from "svelte/motion";
+  import { ink } from "../lib/ink";
+  import { soundtrack, type Soundtrack } from "../lib/music";
+  import { tilt } from "../lib/tilt";
+  import { pickTrack, trackSource } from "../lib/tracks";
 
-  const title = 'tim\nmarv';
+  const title = "tim+\nmarv";
   const dotCells = Array.from({ length: 24 }, (_, index) => index);
 
   function reveal(canvas: HTMLCanvasElement) {
-    if (!playing) canvas.dispatchEvent(new Event('titlechange'));
+    if (!playing) canvas.dispatchEvent(new Event("titlechange"));
   }
 
   function stage(main: HTMLElement) {
-    const digits = main.querySelector<HTMLSpanElement>('.dots');
-    const canvas = main.querySelector<HTMLCanvasElement>('canvas.ink');
-    const lightCanvas = main.querySelector<HTMLCanvasElement>('canvas.light');
-    const titleCanvas = main.querySelector<HTMLCanvasElement>('canvas.title');
-    const heading = main.querySelector<HTMLHeadingElement>('h1');
-    if (canvas && lightCanvas && titleCanvas && digits && heading) return ink(canvas, lightCanvas, titleCanvas, digits, heading);
+    const digits = main.querySelector<HTMLSpanElement>(".dots");
+    const canvas = main.querySelector<HTMLCanvasElement>("canvas.ink");
+    const lightCanvas = main.querySelector<HTMLCanvasElement>("canvas.light");
+    const titleCanvas = main.querySelector<HTMLCanvasElement>("canvas.title");
+    const heading = main.querySelector<HTMLHeadingElement>("h1");
+    if (canvas && lightCanvas && titleCanvas && digits && heading)
+      return ink(canvas, lightCanvas, titleCanvas, digits, heading);
   }
 
   let playing = $state(true);
-  let muted = $state(false);
+  let muted = $state(true);
   let track!: HTMLAudioElement;
   let sound: Soundtrack | undefined;
   let requestMotion = $state<() => Promise<void>>();
@@ -32,7 +33,8 @@
     if (prefersReducedMotion.current) playing = false;
     if (!track) return;
     const selected = pickTrack();
-    const source = selected && trackSource(selected, (type) => track.canPlayType(type));
+    const source =
+      selected && trackSource(selected, (type) => track.canPlayType(type));
     if (!source) return;
     track.src = source;
     const player = soundtrack(track);
@@ -63,22 +65,39 @@
     if (!muted) void track.play().catch(() => {});
   }
 
+  function onKeydown(event: KeyboardEvent) {
+    if (event.repeat || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
+    const key = event.key.toLowerCase();
+    const isMuteKey =
+      key === "m" ||
+      key === " " ||
+      key === "spacebar" ||
+      key === "escape" ||
+      key === "esc" ||
+      event.code === "Space" ||
+      event.code === "Escape";
+    if (!isMuteKey) return;
+    event.preventDefault();
+    toggleSound();
+  }
+
   function finish() {
     playing = false;
   }
 
   function pulse(node: HTMLSpanElement) {
-    const random = (min: number, max: number) => min + Math.random() * (max - min);
+    const random = (min: number, max: number) =>
+      min + Math.random() * (max - min);
     const beat = (offset: number, lift: number) => ({
       offset,
-      easing: 'ease-in-out',
-      fontVariationSettings: `'CRSV' .5, 'slnt' var(--slant), 'ELSH' ${random(32, 72)}, 'ELXP' ${random(2, 10)}, 'wght' calc(var(--dot-weight) + ${lift})`
+      easing: "ease-in-out",
+      fontVariationSettings: `'CRSV' .5, 'slnt' var(--slant), 'ELSH' ${random(32, 72)}, 'ELXP' ${random(2, 10)}, 'wght' calc(var(--dot-weight) + ${lift})`,
     });
 
     let animation: Animation;
     function next() {
       const double = Math.random() < 0.35;
-      const frames: Keyframe[] = [{ offset: 0, easing: 'ease-in-out' }];
+      const frames: Keyframe[] = [{ offset: 0, easing: "ease-in-out" }];
       if (double) {
         frames.push(beat(0.16, random(35, 65)), beat(0.31, 8));
       }
@@ -94,8 +113,10 @@
 </script>
 
 <svelte:head>
-  <title>tim marv</title>
+  <title>tim & marv invite you</title>
 </svelte:head>
+
+<svelte:window onkeydown={onKeydown} />
 
 <main {@attach stage}>
   <span
@@ -113,27 +134,79 @@
   <canvas class="ink" aria-hidden="true" {@attach reveal}></canvas>
   <canvas class="light" aria-hidden="true"></canvas>
   <canvas class="title" aria-hidden="true"></canvas>
-  <h1 class:visible={!playing}>{title}</h1>
-  <p class="details" class:visible={!playing}>
-    <span>jan. 29 2027</span>
-    <span>prinzenstr. 22</span>
-    <span>password: tba</span>
-  </p>
+  <div class="masthead">
+    <h1 class:visible={!playing}>{title}</h1>
+    <p class="details" data-title-block class:visible={!playing}>
+      <span>jan. 29 2027</span>
+      <span>prinzenstr. 22</span>
+      <span>password: tba</span>
+    </p>
+    <p class="notes" data-title-block class:visible={!playing}>
+      <span>9pm - late</span>
+      <span>free entry, drink plenty</span>
+      <span>cash only @ the bar</span>
+    </p>
+  </div>
   <!-- svelte-ignore a11y_media_has_caption -->
   <audio bind:this={track} loop preload="auto" playsinline></audio>
   {#if playing}
-    <button class="skip" type="button" aria-label="Skip birthday intro" onclick={finish} onwheel={finish}></button>
+    <button
+      class="skip"
+      type="button"
+      aria-label="Skip birthday intro"
+      onclick={finish}
+      onwheel={finish}
+    ></button>
   {/if}
   {#if requestMotion && !prefersReducedMotion.current}
-    <button class="motion" type="button" aria-label="Enable tilt controls" onclick={enableMotion}>
-      <svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-        <rect x="7.5" y="4" width="9" height="16" rx="2" transform="rotate(25 12 12)" />
-        <path d="M2 12a10 10 0 0 1 4-8M2 12l-1-3m1 3 3-1M22 12a10 10 0 0 1-4 8m4-8 1 3m-1-3-3 1" />
+    <button
+      class="motion"
+      type="button"
+      aria-label="Enable tilt controls"
+      onclick={enableMotion}
+    >
+      <svg
+        aria-hidden="true"
+        width="26"
+        height="26"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.6"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <rect
+          x="7.5"
+          y="4"
+          width="9"
+          height="16"
+          rx="2"
+          transform="rotate(25 12 12)"
+        />
+        <path
+          d="M2 12a10 10 0 0 1 4-8M2 12l-1-3m1 3 3-1M22 12a10 10 0 0 1-4 8m4-8 1 3m-1-3-3 1"
+        />
       </svg>
     </button>
   {/if}
-  <button class="mute" type="button" aria-label={muted ? 'Unmute music' : 'Mute music'} onclick={toggleSound}>
-    <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+  <button
+    class="mute"
+    type="button"
+    aria-label={muted ? "Unmute music" : "Mute music"}
+    onclick={toggleSound}
+  >
+    <svg
+      aria-hidden="true"
+      width="22"
+      height="22"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.7"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    >
       <path d="M4 9h3l4-3v12l-4-3H4z" />
       {#if muted}
         <path d="M15.5 9.5l5 5m0-5l-5 5" />
@@ -146,22 +219,22 @@
 
 <style>
   @font-face {
-    font-family: 'ABC Areal';
-    src: url('/fonts/ABCAreal-Regular.woff2') format('woff2');
+    font-family: "ABC Areal";
+    src: url("/fonts/ABCAreal-Regular.woff2") format("woff2");
     font-weight: 400;
     font-display: swap;
   }
 
   @font-face {
-    font-family: 'ABC Areal';
-    src: url('/fonts/ABCAreal-Bold.woff2') format('woff2');
+    font-family: "ABC Areal";
+    src: url("/fonts/ABCAreal-Bold.woff2") format("woff2");
     font-weight: 700;
     font-display: swap;
   }
 
   @font-face {
     font-family: Bitcount;
-    src: url('/fonts/bitcount.woff2') format('woff2');
+    src: url("/fonts/bitcount.woff2") format("woff2");
     font-weight: 100 900;
     font-display: swap;
     /* The design trims each line to the font's 600/1000 cap height. */
@@ -186,7 +259,7 @@
     font-family: Bitcount, monospace;
     --margin: 5vw;
     --title-size: 6.5vw;
-    --detail-size: clamp(18px, 2.7vw, 42px);
+    --detail-size: clamp(18px, 3.2vw, 72px);
   }
 
   .dots {
@@ -201,7 +274,12 @@
     --dot-weight: 100;
     /* Bitcount runs from upright (0) to a right lean (-8). */
     --slant: calc(-4 - 4 * var(--tilt-x, 0));
-    font-variation-settings: 'CRSV' .5, 'slnt' var(--slant), 'ELSH' 92, 'ELXP' 0, 'wght' var(--dot-weight);
+    font-variation-settings:
+      "CRSV" 0.5,
+      "slnt" var(--slant),
+      "ELSH" 92,
+      "ELXP" 0,
+      "wght" var(--dot-weight);
   }
 
   /* Each 30 stays anchored; active bands jab it or slice part of it away. */
@@ -216,13 +294,23 @@
 
   /* A transparent band subtracts a horizontal slice of the glyph cell. */
   :global(.dots > span.glitching) {
-    -webkit-mask-image: linear-gradient(to bottom, #000 0 var(--cut-a, 50%), transparent var(--cut-a, 50%) var(--cut-b, 50%), #000 var(--cut-b, 50%) 100%);
-    mask-image: linear-gradient(to bottom, #000 0 var(--cut-a, 50%), transparent var(--cut-a, 50%) var(--cut-b, 50%), #000 var(--cut-b, 50%) 100%);
+    -webkit-mask-image: linear-gradient(
+      to bottom,
+      #000 0 var(--cut-a, 50%),
+      transparent var(--cut-a, 50%) var(--cut-b, 50%),
+      #000 var(--cut-b, 50%) 100%
+    );
+    mask-image: linear-gradient(
+      to bottom,
+      #000 0 var(--cut-a, 50%),
+      transparent var(--cut-a, 50%) var(--cut-b, 50%),
+      #000 var(--cut-b, 50%) 100%
+    );
   }
 
   /* Sometimes the excised slice is redrawn shifted like torn scanlines. */
   :global(.dots > span.glitching)::after {
-    content: '30';
+    content: "30";
     position: absolute;
     inset: 0;
     pointer-events: none;
@@ -231,28 +319,17 @@
     opacity: var(--slice-show, 0);
   }
 
-  @media (max-aspect-ratio: 1/1) {
-    main {
-      --margin: 8vw;
-      --title-size: 10vw;
-      --detail-size: clamp(18px, 5.8vw, 28px);
-    }
-
-    .dots {
-      top: calc(-5 * 100vw / 402);
-      grid-template-columns: repeat(2, 1fr);
-      --type-size: calc(100vw * 167 / 402);
-      line-height: calc(100vw * 110.2 / 402);
-    }
-  }
-
   /* Use the actual glyph size so portrait and landscape both compensate for small dots. */
   @media (max-width: 700px) {
-    .dots { --dot-weight: 195; }
+    .dots {
+      --dot-weight: 195;
+    }
   }
 
   @supports (font-weight: calc(300 - 1vw / 1px)) {
-    .dots { --dot-weight: clamp(100, 310 - 0.7 * var(--type-size) / 1px, 225); }
+    .dots {
+      --dot-weight: clamp(100, 310 - 0.7 * var(--type-size) / 1px, 225);
+    }
   }
 
   canvas {
@@ -264,17 +341,31 @@
   }
 
   /* White glyphs take the ink color; the black between them stays black. */
-  canvas.ink { mix-blend-mode: multiply; }
+  canvas.ink {
+    mix-blend-mode: multiply;
+  }
+
+  .masthead {
+    position: absolute;
+    inset: var(--margin);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto 1fr auto;
+    align-items: start;
+    pointer-events: none;
+  }
 
   /* The heading stays as layout and accessible text; WebGL draws the grainy title. */
   h1 {
-    position: absolute;
-    left: var(--margin);
-    top: var(--margin);
+    grid-column: 1;
+    grid-row: 1;
+    justify-self: start;
     margin: 0;
     white-space: pre;
     text-align: left;
-    font: 700 var(--title-size) / 0.86 'ABC Areal', sans-serif;
+    font:
+      700 var(--title-size) / 0.86 "ABC Areal",
+      sans-serif;
     letter-spacing: -0.035em;
     color: transparent;
     visibility: hidden;
@@ -282,26 +373,79 @@
   }
 
   h1.visible,
-  .details.visible {
+  .details.visible,
+  .notes.visible {
     visibility: visible;
   }
 
-  /* Layout source for the smaller lines; the WebGL title layer draws them too. */
-  .details {
-    position: absolute;
-    left: var(--margin);
-    top: calc(var(--margin) + var(--title-size) * 2.04);
+  /* Layout sources for the smaller lines; the WebGL title layer draws them too. */
+  .details,
+  .notes {
     margin: 0;
     visibility: hidden;
     color: transparent;
-    font: 700 var(--detail-size) / 1.22 'ABC Areal', sans-serif;
+    font-family: "ABC Areal", sans-serif;
+    font-weight: 700;
+    font-size: var(--detail-size);
+    line-height: calc(var(--title-size) * 1.72 / 3);
     letter-spacing: 0.005em;
-    text-align: left;
     pointer-events: none;
   }
 
-  .details span {
+  /* Three detail lines fill the height of the two-line headline exactly. */
+  .details {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+    text-align: right;
+  }
+
+  /* Practical info sits in the bottom-left corner on wide screens. */
+  .notes {
+    grid-column: 1;
+    grid-row: 3;
+    justify-self: start;
+    align-self: end;
+    text-align: left;
+  }
+
+  .details span,
+  .notes span {
     display: block;
+  }
+
+  @media (max-aspect-ratio: 1/1) {
+    main {
+      --margin: 8vw;
+      --title-size: 14vw;
+      --detail-size: clamp(18px, 7.2vw, 56px);
+    }
+
+    .masthead {
+      bottom: auto;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      justify-content: flex-start;
+      gap: calc(var(--title-size) * 0.55);
+    }
+
+    .details,
+    .notes {
+      line-height: 1.22;
+      text-align: left;
+    }
+
+    .notes {
+      align-self: flex-start;
+    }
+
+    .dots {
+      top: calc(-5 * 100vw / 402);
+      grid-template-columns: repeat(2, 1fr);
+      --type-size: calc(100vw * 167 / 402);
+      line-height: calc(100vw * 110.2 / 402);
+    }
   }
 
   button {
@@ -312,9 +456,12 @@
     outline-offset: -4px;
   }
 
-  .skip { inset: 0; }
+  .skip {
+    inset: 0;
+  }
 
-  .motion, .mute {
+  .motion,
+  .mute {
     bottom: calc(12px + env(safe-area-inset-bottom));
     width: 48px;
     height: 48px;
@@ -326,7 +473,9 @@
     border: 1px solid rgb(255 255 255 / 55%);
   }
 
-  .motion { right: calc(12px + env(safe-area-inset-right)); }
+  .motion {
+    right: calc(12px + env(safe-area-inset-right));
+  }
   .mute {
     left: calc(12px + env(safe-area-inset-left));
     background: transparent;
@@ -335,22 +484,57 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .skip, .motion { display: none; }
+    .skip,
+    .motion {
+      display: none;
+    }
   }
 
   @media (scripting: none) {
-    button { display: none; }
+    button {
+      display: none;
+    }
   }
 
   @media (prefers-reduced-motion: no-preference) {
-    .dots.playing { animation: intro 3.8s cubic-bezier(.42, 0, .48, 1); }
+    .dots.playing {
+      animation: intro 3.8s cubic-bezier(0.42, 0, 0.48, 1);
+    }
   }
 
   /* Both animations meet at the span's base axis values. */
   @keyframes intro {
-    0% { font-variation-settings: 'CRSV' .5, 'slnt' var(--slant), 'ELSH' 36, 'ELXP' 100, 'wght' var(--dot-weight); }
-    22% { font-variation-settings: 'CRSV' .5, 'slnt' var(--slant), 'ELSH' 36, 'ELXP' 100, 'wght' 900; }
-    49% { font-variation-settings: 'CRSV' .5, 'slnt' var(--slant), 'ELSH' 100, 'ELXP' 0, 'wght' 492; }
-    73% { font-variation-settings: 'CRSV' .5, 'slnt' var(--slant), 'ELSH' 0, 'ELXP' 100, 'wght' 364; }
+    0% {
+      font-variation-settings:
+        "CRSV" 0.5,
+        "slnt" var(--slant),
+        "ELSH" 36,
+        "ELXP" 100,
+        "wght" var(--dot-weight);
+    }
+    22% {
+      font-variation-settings:
+        "CRSV" 0.5,
+        "slnt" var(--slant),
+        "ELSH" 36,
+        "ELXP" 100,
+        "wght" 900;
+    }
+    49% {
+      font-variation-settings:
+        "CRSV" 0.5,
+        "slnt" var(--slant),
+        "ELSH" 100,
+        "ELXP" 0,
+        "wght" 492;
+    }
+    73% {
+      font-variation-settings:
+        "CRSV" 0.5,
+        "slnt" var(--slant),
+        "ELSH" 0,
+        "ELXP" 100,
+        "wght" 364;
+    }
   }
 </style>

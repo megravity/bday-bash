@@ -33,6 +33,31 @@ function render(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext) {
   const uBass = gl.getUniformLocation(program, 'bass');
   const uMid = gl.getUniformLocation(program, 'mid');
   const uHigh = gl.getUniformLocation(program, 'high');
+  const uAvoid = gl.getUniformLocation(program, 'avoid[0]');
+  const uAvoidCount = gl.getUniformLocation(program, 'avoidCount');
+  const avoidZones = Array.from(document.querySelectorAll<HTMLElement>('.masthead h1, .masthead [data-title-block]'));
+  const avoidData = new Float32Array(16);
+  let avoidCount = 0;
+  const updateAvoid = () => {
+    let count = 0;
+    for (const zone of avoidZones) {
+      if (count >= 4) break;
+      const rect = zone.getBoundingClientRect();
+      if (!(rect.width > 0 && rect.height > 0)) continue;
+      const base = count * 4;
+      avoidData[base] = rect.left;
+      avoidData[base + 1] = rect.top;
+      avoidData[base + 2] = rect.right;
+      avoidData[base + 3] = rect.bottom;
+      count++;
+    }
+    avoidCount = count;
+  };
+  const zoneObserver = new ResizeObserver(updateAvoid);
+  for (const zone of avoidZones) zoneObserver.observe(zone);
+  window.addEventListener('resize', updateAvoid);
+  void document.fonts.ready.then(updateAvoid);
+  updateAvoid();
   gl.disable(gl.DEPTH_TEST);
   gl.disable(gl.BLEND);
   gl.clearColor(0, 0, 0, 1);
@@ -52,6 +77,8 @@ function render(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext) {
     gl.uniform1f(uBass, band('--bass'));
     gl.uniform1f(uMid, band('--mid'));
     gl.uniform1f(uHigh, band('--high'));
+    gl.uniform4fv(uAvoid, avoidData);
+    gl.uniform1i(uAvoidCount, avoidCount);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   };
 
@@ -85,6 +112,8 @@ function render(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext) {
 
   return () => {
     observer.disconnect();
+    zoneObserver.disconnect();
+    window.removeEventListener('resize', updateAvoid);
     reduced.removeEventListener('change', resize);
     cancelAnimationFrame(frame);
     gl.deleteProgram(program);

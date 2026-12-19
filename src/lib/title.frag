@@ -6,7 +6,7 @@ uniform sampler2D sdf;
 uniform vec2 resolution;
 uniform float pixelRatio;
 uniform vec4 region; // title map bounds: x, y, width, height in CSS pixels
-uniform float tintLimit; // color-wave tint only applies above this y
+uniform float edgePad; // padding between content and texture edge, in CSS pixels
 uniform float time;
 uniform vec3 dye, highlight;
 out vec4 color;
@@ -22,10 +22,11 @@ float noise(vec2 p) {
              mix(hash(i + vec2(0, 1)), hash(i + 1.0), f.x), f.y);
 }
 
-float distanceAt(vec2 p) {
+// R is the distance to any title ink; G is the distance to the smaller body blocks.
+vec2 distancesAt(vec2 p) {
   vec2 uv = (p - region.xy) / region.zw;
-  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return 100.0;
-  return (texture(sdf, uv).r - 0.5) * 64.0;
+  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return vec2(100.0);
+  return (texture(sdf, uv).rg - 0.5) * 64.0;
 }
 
 void main() {
@@ -35,15 +36,20 @@ void main() {
     color = vec4(0.0);
     return;
   }
-  vec2 local = (p - region.xy) / region.zw;
-  float edgeFade = smoothstep(0.0, 0.14, min(min(local.x, 1.0 - local.x), min(local.y, 1.0 - local.y)));
+  float edge = min(
+    min(p.x - region.x, region.x + region.z - p.x),
+    min(p.y - region.y, region.y + region.w - p.y)
+  );
+  float edgeFade = smoothstep(0.0, edgePad, edge);
 
   vec2 drift = vec2(
     noise(p * 0.075 + vec2(time * 0.18, 3.0)),
     noise(p * 0.082 - vec2(7.0, time * 0.16))
   ) - 0.5;
-  float d = distanceAt(p + drift * 1.4);
-  float detailMode = step(tintLimit, p.y);
+  vec2 sd = distancesAt(p + drift * 1.4);
+  float d = sd.x;
+  float detailD = sd.y;
+  float detailMode = 1.0 - smoothstep(-0.75, 0.75, detailD);
 
   // Monochrome fluid waves and grain stay inside the glyphs.
   float wave = 0.5 + 0.5 * noise(p * 0.045 + vec2(time * 0.28, -time * 0.2) + 5.0);
@@ -67,8 +73,8 @@ void main() {
   // The moving coloured ink wave tints the white only where it crosses.
   float sweep = noise(p * 0.0042 + vec2(time * 0.115, -time * 0.075) + 27.0) * 0.65
               + noise(p * 0.009 - vec2(time * 0.08, time * 0.05) + 44.0) * 0.35;
-  // Keep the details below the headline permanently white.
-  float overlap = p.y < tintLimit ? smoothstep(0.455, 0.7, sweep) : 0.0;
+  // Keep the details outside the headline permanently white.
+  float overlap = (1.0 - detailMode) * smoothstep(0.455, 0.7, sweep);
   vec3 ink = mix(dye, highlight, 0.58 + 0.35 * interior);
   vec3 paper = mix(vec3(1.0), ink, overlap * (0.55 + 0.3 * interior));
 
@@ -80,12 +86,11 @@ void main() {
   float presenceNoise = noise(p * 0.015 + vec2(time * 0.07, -time * 0.05) + 17.0) * 0.7
                       + noise(p * 0.04 - vec2(time * 0.055, time * 0.04) + 4.0) * 0.3;
   float presence = smoothstep(0.3, 0.58, presenceNoise);
-  float shadowMask = smoothstep(tintLimit - 10.0, tintLimit + 12.0, p.y);
-  float spread = 1.0 - smoothstep(0.0, 29.0, max(d, 0.0));
-  float shadow = shadowMask * spread * presence * 0.38 * edgeFade;
-  // The shade is a darkened sample of the same dye/highlight ramp that colours
-  // the background 30s, rather than a neutral black cloud.
-  vec3 shadeTint = mix(dye, highlight, clamp(presenceNoise, 0.0, 1.0)) * 0.32;
+  float shadowMask = 1.0 - smoothstep(0.0, 36.0, max(detailD, 0.0));
+  float shadow = shadowMask * presence * 0.24 * edgeFade;
+  // The shade is a dim sample of the same dye/highlight ramp that colours the
+  // background 30s, soft enough to sit behind the text instead of haloing it.
+  vec3 shadeTint = mix(dye, highlight, clamp(presenceNoise, 0.0, 1.0)) * 0.2;
   float outAlpha = alpha + (1.0 - alpha) * shadow;
   vec3 premul = rgb * alpha + shadeTint * ((1.0 - alpha) * shadow);
   color = vec4(premul, outAlpha);
