@@ -1,4 +1,3 @@
-import { getQuality } from './quality';
 import { subscribeFrame } from './scheduler';
 
 type Cleanup = () => void;
@@ -105,6 +104,9 @@ export function soundtrack(audio: HTMLAudioElement): Soundtrack {
   let fastHigh = 0;
   let slowHigh = 0;
   let primed = false;
+  const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const axisInterval = 1 / (ios ? 15 : 30);
   let axisClock = 0;
 
   const dots = document.querySelector<HTMLElement>('.dots');
@@ -232,7 +234,10 @@ export function soundtrack(audio: HTMLAudioElement): Soundtrack {
       const elsh = Math.max(0, Math.min(100, base.elsh + energy * (14 + 16 * tone)));
       const elxp = Math.max(0, Math.min(100, base.elxp + energy * (6 + 28 * Math.max(0, tone - 0.3))));
       const slnt = Math.max(-8, Math.min(0, base.slnt + (energy - 0.08) * (-2 + 3.4 * tone)));
-      const fvs = `'CRSV' ${base.crsv}, 'slnt' ${slnt.toFixed(2)}, 'ELSH' ${elsh.toFixed(1)}, 'ELXP' ${elxp.toFixed(1)}, 'wght' ${wght.toFixed(1)}`;
+      // Snap the final axes so ambient motion and tilt can't introduce fractional variants.
+      const fvs = ios
+        ? `'CRSV' ${base.crsv}, 'slnt' ${Math.round(slnt)}, 'ELSH' ${Math.round(elsh / 10) * 10}, 'ELXP' ${Math.round(elxp / 5) * 5}, 'wght' ${Math.round(wght / 25) * 25}`
+        : `'CRSV' ${base.crsv}, 'slnt' ${slnt.toFixed(2)}, 'ELSH' ${elsh.toFixed(1)}, 'ELXP' ${elxp.toFixed(1)}, 'wght' ${wght.toFixed(1)}`;
       if (fvs !== cell.fvs) {
         cell.fvs = fvs;
         cell.dirty = true;
@@ -340,7 +345,7 @@ export function soundtrack(audio: HTMLAudioElement): Soundtrack {
         cell.fast = cell.slow = raw;
         cell.peak = 0;
       }
-      axisClock = 1;
+      axisClock = axisInterval - dt;
       primed = true;
     }
 
@@ -359,12 +364,13 @@ export function soundtrack(audio: HTMLAudioElement): Soundtrack {
     high = approach(high, targetHigh, targetHigh > high ? 0.035 : 0.16, dt);
     publishBands();
 
+    const peakDecay = 0.9975 ** (dt * 60);
     for (const cell of cellBands) {
       const raw = readRange(cell.range, sums);
       cell.fast = approach(cell.fast, raw, 0.045, dt);
       cell.slow = approach(cell.slow, raw, 0.5, dt);
       const rise = Math.max(0, cell.fast - cell.slow);
-      cell.peak = Math.max(rise, cell.peak * 0.9975);
+      cell.peak = Math.max(rise, cell.peak * peakDecay);
       const floor = Math.max(0.0015, cell.slow * 0.04);
       const target = 0.05 + 0.95 * Math.min(1, rise / Math.max(cell.peak, floor));
       cell.value = approach(cell.value, target, target > cell.value ? 0.035 : 0.16, dt);
@@ -415,8 +421,8 @@ export function soundtrack(audio: HTMLAudioElement): Soundtrack {
     }
 
     axisClock += dt;
-    if (axisClock >= 1 / 30) {
-      axisClock = 0;
+    if (axisClock >= axisInterval - 0.001) {
+      axisClock -= axisInterval;
       updateCellAxes();
     }
     flushCells();
@@ -439,7 +445,8 @@ export function soundtrack(audio: HTMLAudioElement): Soundtrack {
     }
     if (!unsubscribeFrame) {
       last = 0;
-      unsubscribeFrame = subscribeFrame(tick, () => getQuality().fps.ink);
+      // Sample short hits independently of the adaptive render budget.
+      unsubscribeFrame = subscribeFrame(tick, 60);
     }
   }
 

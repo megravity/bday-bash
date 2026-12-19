@@ -135,7 +135,8 @@ async function createTitleMap(gl: WebGL2RenderingContext, title: HTMLHeadingElem
   const y = top - pad;
   const cssWidth = right - left + pad * 2;
   const cssHeight = bottom - top + pad * 2;
-  const scale = Math.min(2, Math.sqrt(1_600_000 / (cssWidth * cssHeight)));
+  const mapPixels = getQuality().tier === 'efficient' ? 800_000 : 1_600_000;
+  const scale = Math.min(2, Math.sqrt(mapPixels / (cssWidth * cssHeight)));
   const width = Math.max(8, Math.ceil(cssWidth * scale));
   const height = Math.max(8, Math.ceil(cssHeight * scale));
 
@@ -151,7 +152,11 @@ async function createTitleMap(gl: WebGL2RenderingContext, title: HTMLHeadingElem
   }
   const ctx = maskContext();
   const detailCtx = maskContext();
-  if (!ctx || !detailCtx) return;
+  if (!ctx || !detailCtx) {
+    if (ctx) ctx.canvas.width = 0;
+    if (detailCtx) detailCtx.canvas.width = 0;
+    return;
+  }
 
   function drawBlock(target: CanvasRenderingContext2D, block: Block) {
     const fontSize = parseFloat(block.style.fontSize);
@@ -198,6 +203,8 @@ async function createTitleMap(gl: WebGL2RenderingContext, title: HTMLHeadingElem
 
   async function writeChannel(target: CanvasRenderingContext2D, channel: number) {
     const alpha = target.getImageData(0, 0, width, height).data;
+    // Release the backing store before the distance passes yield to the browser.
+    target.canvas.width = 0;
     for (let i = 0; i < count; i++) {
       const solid = alpha[i * 4 + 3] > 127;
       outside[i] = solid ? 0 : 1e6;
@@ -215,9 +222,14 @@ async function createTitleMap(gl: WebGL2RenderingContext, title: HTMLHeadingElem
     }
   }
 
-  await writeChannel(ctx, 0);
-  if (disposed()) return;
-  await writeChannel(detailCtx, 1);
+  try {
+    await writeChannel(ctx, 0);
+    if (disposed()) return;
+    await writeChannel(detailCtx, 1);
+  } finally {
+    if (ctx.canvas.width) ctx.canvas.width = 0;
+    if (detailCtx.canvas.width) detailCtx.canvas.width = 0;
+  }
   if (disposed()) return;
 
   const texture = gl.createTexture();
@@ -292,7 +304,8 @@ function render(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, title: HT
     const height = canvas.clientHeight;
     if (!width || !height) return;
     // Reduce animation frequency under load, not text resolution.
-    const scale = Math.min(devicePixelRatio, 2, Math.sqrt(2_100_000 / (width * height)));
+    const canvasPixels = getQuality().tier === 'efficient' ? 900_000 : 2_100_000;
+    const scale = Math.min(devicePixelRatio, 2, Math.sqrt(canvasPixels / (width * height)));
     const nextWidth = Math.max(1, Math.round(width * scale));
     const nextHeight = Math.max(1, Math.round(height * scale));
     if (width !== cssWidth || height !== cssHeight || nextWidth !== pixelWidth || nextHeight !== pixelHeight) {
