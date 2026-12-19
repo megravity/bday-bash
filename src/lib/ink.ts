@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 import fragment from './ink.frag?raw';
 import { light } from './light';
+import { installRipples, updateRipples } from './ripples';
 import { titleLayer } from './title';
 
 // One full-screen triangle, no vertex buffers. The shader uses top-left coordinates.
@@ -110,6 +111,7 @@ function render(
     gl.uniform1f(uMid, band('--mid'));
     gl.uniform1f(uHigh, band('--high'));
     gl.uniform1f(time, reduced.matches ? 0 : (now - style.start) * style.speed / 1000);
+    updateRipples(now);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     lastDraw = now;
   };
@@ -162,6 +164,7 @@ export function ink(canvas: HTMLCanvasElement, lightCanvas: HTMLCanvasElement, t
 
   // A mobile browser can reclaim the context while the tab is in the background.
   const style = variant();
+  const stopRipples = installRipples();
   const stopLight = light(lightCanvas);
   const stopTitle = titleLayer(titleCanvas, title, style.palette);
   let stop = render(canvas, gl, digits, title, style);
@@ -180,5 +183,6 @@ export function ink(canvas: HTMLCanvasElement, lightCanvas: HTMLCanvasElement, t
     stop?.();
     stopLight?.();
     stopTitle?.();
+    stopRipples();
   };
 }

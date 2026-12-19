@@ -66,7 +66,14 @@
   }
 
   function onKeydown(event: KeyboardEvent) {
-    if (event.repeat || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (
+      event.repeat ||
+      event.isComposing ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey
+    )
+      return;
     const key = event.key.toLowerCase();
     const isMuteKey =
       key === "m" ||
@@ -133,7 +140,7 @@
   </span>
   <canvas class="ink" aria-hidden="true" {@attach reveal}></canvas>
   <canvas class="light" aria-hidden="true"></canvas>
-  <canvas class="title" aria-hidden="true"></canvas>
+  <canvas class="title" class:visible={!playing} aria-hidden="true"></canvas>
   <div class="masthead">
     <h1 class:visible={!playing}>{title}</h1>
     <p class="details" data-title-block class:visible={!playing}>
@@ -145,6 +152,7 @@
       <span>9pm - late</span>
       <span>free entry, drink plenty</span>
       <span>cash only @ the bar</span>
+      <span>bring your +1's</span>
     </p>
   </div>
   <!-- svelte-ignore a11y_media_has_caption -->
@@ -266,6 +274,7 @@
     position: absolute;
     /* Allow for subpixel rounding of the six glyph advances. */
     inset: calc(-5 * 100vw / 1728) -1px 0 0;
+    color: #a2a2a2ea;
     display: grid;
     grid-template-columns: repeat(3, 1fr);
     --type-size: calc(100vw * 480 / 1728);
@@ -343,6 +352,16 @@
   /* White glyphs take the ink color; the black between them stays black. */
   canvas.ink {
     mix-blend-mode: multiply;
+  }
+
+  /* The title layer stays hidden until the intro has finished, then fades in. */
+  canvas.title {
+    opacity: 0;
+    transition: opacity 1200ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  canvas.title.visible {
+    opacity: 1;
   }
 
   .masthead {
@@ -487,6 +506,9 @@
     .skip,
     .motion {
       display: none;
+    }
+    canvas.title {
+      transition: none;
     }
   }
 

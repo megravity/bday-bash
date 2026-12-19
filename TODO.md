@@ -1,0 +1,16 @@
+- [x] Is branding on this okay lol? - yes
+- [x] Less uniformity / more reduction of letter shape
+- [ ] Could this be a 3D angle?
+- [ ] Could use a mute interaction, that makes it more intense when unmuted
+- [x] Foggyness should be reduced but somehow increasable
+- [ ] The headline needs to react subtly too
+- [x] A + behind 'tim' could make the shape nicer
+- [x] Are playlists for either continues play or random tracks possible?
+- [ ] Extract different modules to make it resusable and easier to change styles
+- [ ] Add general intensity settings
+- [ ] Way to extra but maybe I could host a server to stream music from my currect dj set selection?
+- [x] Should toggle mute on common keybinds like 'm' or 'esc'
+- [ ] Or maybe track selection?
+- [x] Is this slop? - no
+- [ ] Integrate intro with main part
+- [ ] Maybe mute before FFT afterall to make it "party mode"
