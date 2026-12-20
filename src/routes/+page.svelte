@@ -124,6 +124,16 @@
 
 <svelte:head>
   <title>tim & marv invite you</title>
+  <meta name="description" content="We're celebrating our 30th birthday and would be delighted if you'd join us! See you at Gallery 22!" />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://30.fyi/" />
+  <meta property="og:title" content="We want to party with you" />
+  <meta property="og:description" content="We're celebrating our 30th birthday and would be delighted if you'd join us! See you at Gallery 22!" />
+  <meta property="og:image" content="https://30.fyi/og-image.jpg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="tim+marv" />
+  <meta name="twitter:card" content="summary_large_image" />
 </svelte:head>
 
 <svelte:window onkeydown={onKeydown} />
