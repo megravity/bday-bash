@@ -8,6 +8,8 @@ uniform float pixelRatio;
 uniform vec4 region; // title map bounds: x, y, width, height in CSS pixels
 uniform float edgePad; // padding between content and texture edge, in CSS pixels
 uniform float time;
+uniform float headingOpacity;
+uniform vec2 caption; // Top of the final caption in CSS pixels, opacity.
 uniform vec3 dye, highlight;
 out vec4 color;
 
@@ -90,6 +92,8 @@ void main() {
   vec3 paper = mix(vec3(1.0), ink, overlap * (0.55 + 0.3 * interior));
 
   float alpha = clamp(fill * edgeFade, 0.0, 1.0);
+  alpha *= mix(headingOpacity, 1.0, detailMode);
+  if (p.y >= caption.x) alpha *= caption.y;
   vec3 rgb = paper * shade;
   color = vec4(rgb * alpha, alpha);
 }

@@ -24,6 +24,7 @@
       return ink(canvas, lightCanvas, titleCanvas, digits, heading);
   }
 
+  let entered = $state(false);
   let playing = $state(true);
   let muted = $state(true);
   let track!: HTMLAudioElement;
@@ -53,15 +54,23 @@
     return input.destroy;
   }
 
-  function enableMotion() {
+  function enter(withSound: boolean) {
+    if (entered) return;
+    entered = true;
+    // Keep both permission-sensitive calls in the same user gesture.
+    if (withSound) setMuted(false, true);
     void requestMotion?.();
     requestMotion = undefined;
   }
 
   function toggleSound() {
+    setMuted(!muted);
+  }
+
+  function setMuted(next: boolean, fadeIn = false) {
     if (!track) return;
-    muted = !muted;
-    if (sound) sound.setMuted(muted);
+    muted = next;
+    if (sound) sound.setMuted(muted, fadeIn);
     else {
       track.muted = muted;
       if (!muted) void track.play().catch(() => {});
@@ -70,6 +79,7 @@
 
   function onKeydown(event: KeyboardEvent) {
     if (
+      !entered ||
       event.repeat ||
       event.isComposing ||
       event.metaKey ||
@@ -138,10 +148,10 @@
 
 <svelte:window onkeydown={onKeydown} />
 
-<main {@attach stage}>
+<main class:waiting={!entered} {@attach stage}>
   <span
     class="dots"
-    class:playing
+    class:playing={entered && playing}
     aria-hidden="true"
     onanimationend={finish}
     {@attach !prefersReducedMotion.current ? controls : undefined}
@@ -153,15 +163,21 @@
   </span>
   <canvas class="ink" aria-hidden="true" {@attach reveal}></canvas>
   <canvas class="light" aria-hidden="true"></canvas>
-  <canvas class="title" class:visible={!playing} aria-hidden="true"></canvas>
+  {#if !entered}<div class="veil"></div>{/if}
+  <canvas class="title" class:visible={!entered || !playing} aria-hidden="true"></canvas>
   <div class="masthead">
-    <h1 class:visible={!playing}>{title}</h1>
-    <p class="details" data-title-block class:visible={!playing}>
+    <h1 class:subdued={!entered} class:visible={!entered || !playing}>{title}</h1>
+    <div class="entrance" hidden={entered}>
+      <button data-title-block onclick={() => enter(true)}><span>enter with sound</span></button>
+      <button data-title-block onclick={() => enter(false)}><span>enter quietly</span></button>
+      <p data-title-block data-caption><span>best experienced with sound &amp; motion</span></p>
+    </div>
+    <p class="details" data-title-block hidden={!entered} class:visible={!playing}>
       <span>jan. 29 2027</span>
       <span>prinzenstr. 22</span>
       <span>password: tba</span>
     </p>
-    <p class="notes" data-title-block class:visible={!playing}>
+    <p class="notes" data-title-block hidden={!entered} class:visible={!playing}>
       <span>9pm - late</span>
       <span>free entry, drink plenty</span>
       <span>cash only @ the bar</span>
@@ -170,7 +186,7 @@
   </div>
   <!-- svelte-ignore a11y_media_has_caption -->
   <audio bind:this={track} loop preload="auto" playsinline></audio>
-  {#if playing}
+  {#if entered && playing}
     <button
       class="skip"
       type="button"
@@ -179,40 +195,9 @@
       onwheel={finish}
     ></button>
   {/if}
-  {#if requestMotion && !prefersReducedMotion.current}
-    <button
-      class="motion"
-      type="button"
-      aria-label="Enable tilt controls"
-      onclick={enableMotion}
-    >
-      <svg
-        aria-hidden="true"
-        width="26"
-        height="26"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.6"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      >
-        <rect
-          x="7.5"
-          y="4"
-          width="9"
-          height="16"
-          rx="2"
-          transform="rotate(25 12 12)"
-        />
-        <path
-          d="M2 12a10 10 0 0 1 4-8M2 12l-1-3m1 3 3-1M22 12a10 10 0 0 1-4 8m4-8 1 3m-1-3-3 1"
-        />
-      </svg>
-    </button>
-  {/if}
   <button
     class="mute"
+    inert={!entered}
     type="button"
     aria-label={muted ? "Unmute music" : "Mute music"}
     onclick={toggleSound}
@@ -256,7 +241,7 @@
   </svg>
   <a
     class="sponsor"
-    class:visible={!playing}
+    class:visible={entered && !playing}
     href="https://deutzkrueger.de"
     target="_blank"
     rel="noopener noreferrer"
@@ -521,11 +506,101 @@
     outline-offset: -4px;
   }
 
+  .veil {
+    position: absolute;
+    inset: 0;
+    background: rgb(5 6 6 / 70%);
+  }
+
+  .waiting .mute {
+    display: none;
+  }
+
+  .entrance {
+    grid-column: 1 / -1;
+    grid-row: 2 / -1;
+    align-self: end;
+    margin-bottom: 8dvh;
+    width: 100%;
+    color: transparent;
+    font: 700 clamp(18px, min(2.4vw, 5vh), 44px) / 1.22 "ABC Areal", sans-serif;
+    letter-spacing: 0.005em;
+    text-align: left;
+  }
+
+  h1.subdued {
+    opacity: 0.55;
+  }
+
+  .entrance p {
+    margin: 0.65em 0 0;
+    opacity: 0.72;
+    font-size: clamp(14px, 0.62em, 22px);
+    line-height: 1.3;
+  }
+
+  .entrance span {
+    display: block;
+  }
+
+  .entrance button {
+    display: block;
+    position: static;
+    pointer-events: auto;
+    min-height: 44px;
+    padding: 0;
+    color: inherit;
+    font: inherit;
+    letter-spacing: inherit;
+    text-align: left;
+    outline-offset: 3px;
+  }
+
+  .entrance button:first-of-type {
+    padding-top: 8px;
+  }
+
+  .entrance button:last-of-type {
+    padding-bottom: 8px;
+  }
+
+  .entrance button span {
+    text-decoration: underline rgb(255 255 255 / 70%) 0.06em;
+    text-underline-offset: 0.16em;
+  }
+
+  @media (max-aspect-ratio: 1/1) {
+    .waiting .masthead {
+      bottom: calc(15dvh + env(safe-area-inset-bottom));
+    }
+
+    .entrance {
+      margin: auto 0 0;
+      font-size: clamp(19px, 5.4vw, 32px);
+    }
+  }
+
+  .entrance button:focus-visible {
+    outline: 2px solid white;
+  }
+
+  .entrance button:hover span {
+    text-decoration-color: white;
+    text-decoration-thickness: 0.11em;
+  }
+
+  .waiting canvas.title:not(:global([data-ready])) + .masthead :is(h1, .entrance) {
+    color: white;
+  }
+
+  .waiting canvas.title {
+    transition: none;
+  }
+
   .skip {
     inset: 0;
   }
 
-  .motion,
   .mute {
     bottom: calc(12px + env(safe-area-inset-bottom));
     width: 48px;
@@ -564,13 +639,6 @@
     aspect-ratio: 709 / 538;
   }
 
-  .motion ~ .sponsor {
-    right: calc(72px + env(safe-area-inset-right));
-  }
-
-  .motion {
-    right: calc(12px + env(safe-area-inset-right));
-  }
   .mute {
     left: calc(12px + env(safe-area-inset-left));
     background: transparent;
@@ -579,8 +647,7 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .skip,
-    .motion {
+    .skip {
       display: none;
     }
     canvas.title {
@@ -589,6 +656,7 @@
   }
 
   @media (scripting: none) {
+    .entrance,
     button {
       display: none;
     }

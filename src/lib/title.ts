@@ -84,7 +84,7 @@ type Block = {
   positions?: LinePosition[];
   detail: boolean;
 };
-type TitleMap = { texture: WebGLTexture; region: [number, number, number, number]; edgePad: number };
+type TitleMap = { texture: WebGLTexture; region: [number, number, number, number]; edgePad: number; caption: [number, number] };
 
 async function createTitleMap(gl: WebGL2RenderingContext, title: HTMLHeadingElement, extras: HTMLElement[], disposed: () => boolean): Promise<TitleMap | undefined> {
   const titleRect = title.getBoundingClientRect();
@@ -101,9 +101,11 @@ async function createTitleMap(gl: WebGL2RenderingContext, title: HTMLHeadingElem
     }
   ];
 
+  let caption: [number, number] = [0, 1];
   for (const extra of extras) {
     const rect = extra.getBoundingClientRect();
     if (!(rect.width > 0 && rect.height > 0)) continue;
+    if (extra.hasAttribute('data-caption')) caption = [rect.top, Number(getComputedStyle(extra).opacity)];
     const spans = Array.from(extra.querySelectorAll('span'));
     const positions = spans.map((span) => {
       const box = span.getBoundingClientRect();
@@ -241,7 +243,7 @@ async function createTitleMap(gl: WebGL2RenderingContext, title: HTMLHeadingElem
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, width, height, 0, gl.RG, gl.UNSIGNED_BYTE, data);
-  return { texture, region: [x, y, cssWidth, cssHeight], edgePad: pad };
+  return { texture, region: [x, y, cssWidth, cssHeight], edgePad: pad, caption };
 }
 
 function render(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, title: HTMLHeadingElement, extras: HTMLElement[], palette: number[]) {
@@ -253,7 +255,9 @@ function render(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, title: HT
   const uResolution = gl.getUniformLocation(program, 'resolution');
   const uPixelRatio = gl.getUniformLocation(program, 'pixelRatio');
   const uRegion = gl.getUniformLocation(program, 'region');
+  const uCaption = gl.getUniformLocation(program, 'caption');
   const uEdgePad = gl.getUniformLocation(program, 'edgePad');
+  const uHeadingOpacity = gl.getUniformLocation(program, 'headingOpacity');
   const uTime = gl.getUniformLocation(program, 'time');
   gl.uniform3fv(gl.getUniformLocation(program, 'dye'), palette.slice(0, 3));
   gl.uniform3fv(gl.getUniformLocation(program, 'highlight'), palette.slice(3));
@@ -282,6 +286,7 @@ function render(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, title: HT
     gl.bindTexture(gl.TEXTURE_2D, map.texture);
     gl.uniform4f(uRegion, ...map.region);
     gl.uniform1f(uEdgePad, map.edgePad);
+    gl.uniform2f(uCaption, ...map.caption);
   };
 
   const draw = (now: number) => {
@@ -406,7 +411,13 @@ function render(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, title: HT
   const onTitleResize = () => scheduleMap();
 
   // Prepaint once while transparent; only animate after the intro ends.
-  const visibilityObserver = new MutationObserver(syncLoop);
+  const syncHeading = () => {
+    gl.useProgram(program);
+    gl.uniform1f(uHeadingOpacity, Number(getComputedStyle(title).opacity));
+    syncLoop();
+  };
+  syncHeading();
+  const visibilityObserver = new MutationObserver(syncHeading);
   visibilityObserver.observe(title, { attributes: true, attributeFilter: ['class'] });
   const canvasObserver = new ResizeObserver(resizeCanvas);
   const titleObserver = new ResizeObserver(onTitleResize);

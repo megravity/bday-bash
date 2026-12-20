@@ -1,7 +1,7 @@
 import { subscribeFrame } from './scheduler';
 
 type Cleanup = () => void;
-export type Soundtrack = { destroy: Cleanup; setMuted: (muted: boolean) => void };
+export type Soundtrack = { destroy: Cleanup; setMuted: (muted: boolean, fadeIn?: boolean) => void };
 export type BandState = { bass: number; mid: number; high: number };
 
 // Shaders read this object directly instead of going through CSS custom properties.
@@ -492,13 +492,13 @@ export function soundtrack(audio: HTMLAudioElement): Soundtrack {
   audio.muted = true;
   void audio.play().catch(() => {});
 
-  const setMuted = (next: boolean) => {
-    muted = next;
+  const setMuted = (next: boolean, fadeIn = false) => {
     // Retry on every explicit unmute, including after an iOS interruption.
-    if (!muted) ensureGraph();
+    if (!next) ensureGraph();
+    muted = next;
     if (graph && outputGain && context) {
       // The gain sits after the analyser: analysis continues while speakers go silent.
-      outputGain.gain.setTargetAtTime(muted ? 0 : 1, context.currentTime, 0.012);
+      outputGain.gain.setTargetAtTime(muted ? 0 : 1, context.currentTime, fadeIn && !muted ? 0.2 : 0.012);
       audio.muted = false;
     } else {
       audio.muted = muted;
