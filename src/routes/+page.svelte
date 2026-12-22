@@ -83,6 +83,7 @@
   let requestMotion = $state<() => Promise<void>>();
 
   onMount(() => {
+    console.log("hi, you nerd. appreciate you checking. come find Marv and say 'unc still got it' to claim a free shot.");
     if (prefersReducedMotion.current) playing = false;
     if (!track) return;
     const selected = pickTrack();
