@@ -1,6 +1,6 @@
 <script lang="ts">
   import sponsorLogo from "../lib/deutz-krueger.svg";
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { prefersReducedMotion } from "svelte/motion";
   import { ink } from "../lib/ink";
   import { soundtrack, type Soundtrack } from "../lib/music";
@@ -24,6 +24,57 @@
       return ink(canvas, lightCanvas, titleCanvas, digits, heading);
   }
 
+  const slots = [
+    { time: "09 – 10", dj: "tba" },
+    { time: "10 – 12", dj: "tba" },
+    { time: "12 – 02", dj: "tba" },
+    { time: "02 – 04", dj: "tba" },
+    { time: "04 – 06", dj: "tba" },
+  ];
+  let timetable = $state(false);
+  let delays = $state<number[]>([]);
+
+  function swipe(main: HTMLElement) {
+    let start: Touch | undefined;
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    main.addEventListener("touchstart", (event) => {
+      start = entered && !playing && event.touches.length === 1
+        ? event.touches[0] : undefined;
+    }, { passive: true, signal });
+
+    main.addEventListener("touchend", (event) => {
+      const from = start;
+      start = undefined;
+      if (!from) return;
+      const end = event.changedTouches[0];
+      const dy = end.clientY - from.clientY;
+      const dx = end.clientX - from.clientX;
+      if (Math.abs(dy) < 48 || Math.abs(dy) < 1.5 * Math.abs(dx)) return;
+
+      // Don't also activate a link or button under the swipe.
+      if (event.cancelable) event.preventDefault();
+      if ((dy < 0) !== timetable) void switchPanel();
+    }, { passive: false, signal });
+
+    main.addEventListener("touchcancel", () => { start = undefined; }, { signal });
+    return () => controller.abort();
+  }
+
+  async function switchPanel(event?: MouseEvent) {
+    const button = event?.currentTarget as HTMLButtonElement | undefined;
+    let delay = 0;
+    delays = slots.map(() => {
+      const start = delay;
+      delay += 24 + Math.random() * 58;
+      return start;
+    });
+    timetable = !timetable;
+    if (!button?.matches(":focus-visible")) return;
+    await tick();
+    document.querySelector<HTMLButtonElement>(".panel:not([inert]) button")?.focus({ preventScroll: true });
+  }
   let entered = $state(false);
   let playing = $state(true);
   let muted = $state(true);
@@ -88,6 +139,7 @@
     )
       return;
     const key = event.key.toLowerCase();
+    if (key === " " && event.target instanceof HTMLButtonElement) return;
     const isMuteKey =
       key === "m" ||
       key === " " ||
@@ -148,7 +200,7 @@
 
 <svelte:window onkeydown={onKeydown} />
 
-<main class:waiting={!entered} {@attach stage}>
+<main class:waiting={!entered} {@attach stage} {@attach swipe}>
   <span
     class="dots"
     class:playing={entered && playing}
@@ -172,17 +224,44 @@
       <button data-title-block onclick={() => enter(false)}><span>enter quietly</span></button>
       <p data-title-block data-caption><span>best experienced with sound &amp; motion</span></p>
     </div>
-    <p class="details" data-title-block hidden={!entered} class:visible={!playing}>
-      <span>jan. 29 2027</span>
-      <span>prinzenstr. 22</span>
-      <span>password: tba</span>
-    </p>
-    <p class="notes" data-title-block hidden={!entered} class:visible={!playing}>
-      <span>9pm - late</span>
-      <span>free entry, drink plenty</span>
-      <span>cash only @ the bar</span>
-      <span>bring your loved ones</span>
-    </p>
+    {#if entered && !playing}
+      {#snippet navigation(back: boolean)}
+        <button class="navigation" class:back type="button" onclick={switchPanel}>
+          {back ? "details" : "timetable"}
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18"
+            fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 2v14m-6-6 6 6 6-6" />
+          </svg>
+        </button>
+      {/snippet}
+      <div class="viewport">
+        <div class="panel info" inert={timetable}>
+          <p class="details">
+            <span>jan. 29 2027</span>
+            <span>prinzenstr. 22</span>
+            <span>password: tba</span>
+          </p>
+          <p class="notes">
+            <span>9pm - late</span>
+            <span>free entry, drink plenty</span>
+            <span>cash only @ the bar</span>
+            <span>bring your loved ones</span>
+          </p>
+          {@render navigation(false)}
+        </div>
+        <div class="panel lineup" inert={!timetable}>
+          {@render navigation(true)}
+          <dl class="schedule" aria-label="DJ timetable">
+            {#each slots as slot, i}
+              <div class="slot" style:--delay={`${delays[i] ?? 0}ms`}>
+                <dt>{#each slot.time as char}<span>{char}</span>{/each}</dt>
+                <dd>{slot.dj}</dd>
+              </div>
+            {/each}
+          </dl>
+        </div>
+      </div>
+    {/if}
   </div>
   <!-- svelte-ignore a11y_media_has_caption -->
   <audio bind:this={track} loop preload="auto" playsinline></audio>
@@ -417,29 +496,126 @@
     pointer-events: none;
   }
 
-  h1.visible,
-  .details.visible,
-  .notes.visible {
+  h1.visible {
     visibility: visible;
   }
 
-  /* Layout sources for the smaller lines; the WebGL title layer draws them too. */
-  .details,
-  .notes,
+  .panel,
+  .navigation,
   .sponsor {
     font-family: "ABC Areal", sans-serif;
     font-weight: 700;
     letter-spacing: 0.005em;
   }
 
-  .details,
-  .notes {
-    margin: 0;
-    visibility: hidden;
-    color: transparent;
+  .viewport {
+    --travel: clamp(56px, 12dvh, 132px);
+    /* Feather moving text beyond the resting bounds, not through it. */
+    margin-block: -28px;
+    padding-block: 28px;
+    mask-image: linear-gradient(transparent, black 28px, black calc(100% - 28px), transparent);
+  }
+
+  .viewport, .panel {
+    position: relative;
+    grid-area: 1 / 1 / -1 / -1;
+    display: grid;
+    grid-template-columns: subgrid;
+    grid-template-rows: subgrid;
+    align-self: stretch;
     font-size: var(--detail-size);
     line-height: calc(var(--title-size) * 1.72 / 3);
-    pointer-events: none;
+  }
+
+  .details, .notes, .navigation {
+    margin: 0;
+    filter: url(#credit-grain);
+  }
+
+  /* Texture the text before the parent row moves or fades. */
+  .slot > :is(dt, dd) {
+    filter: url(#credit-grain);
+  }
+
+  .schedule {
+    margin: 0;
+    display: grid;
+    grid-area: 1 / 1 / -1 / -1;
+    margin-top: 84px;
+    justify-self: center;
+    align-self: start;
+    grid-template-columns: auto auto;
+    grid-template-rows: none;
+    column-gap: 1em;
+  }
+
+  dd { margin: 0; }
+
+  .slot {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+  }
+
+  /* Keep digit widths equal even if the font lacks tabular figures. */
+  dt {
+    display: grid;
+    grid-template-columns: repeat(2, 1ch) 0.3em 0.6em 0.3em repeat(2, 1ch);
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .panel[inert] :is(.navigation, .details, .notes, .slot) { opacity: 0; }
+  .info[inert] > :is(.details, .notes) { transform: translateY(calc(-1 * var(--travel))); }
+  .lineup[inert] .slot { transform: translateY(var(--travel)); }
+
+  .navigation {
+    pointer-events: auto;
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: 0;
+    display: grid;
+    justify-items: center;
+    align-content: center;
+    gap: 3px;
+    min-height: 48px;
+    padding: 0 12px;
+    color: white;
+    font-size: clamp(15px, 0.9vw, 18px);
+    line-height: 1.22;
+  }
+
+  .navigation.back {
+    top: 0;
+    bottom: auto;
+  }
+
+  .back svg {
+    order: -1;
+    transform: rotate(180deg);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .navigation { transition: opacity 140ms ease-out 120ms; }
+    .panel[inert] > .navigation { transition: opacity 100ms ease-out; }
+
+    .notes { --delay: 80ms; }
+
+    .panel :is(.details, .notes, .slot) {
+      transition:
+        transform 560ms cubic-bezier(0.22, 1, 0.36, 1),
+        opacity 320ms ease;
+      transition-delay: calc(270ms + var(--delay, 0ms));
+    }
+
+    .panel[inert] :is(.details, .notes, .slot) {
+      transition:
+        transform 360ms cubic-bezier(0.45, 0, 0.7, 1) 100ms,
+        opacity 230ms ease-in 100ms;
+    }
+    @starting-style {
+      .info :is(.navigation, .details, .notes) { opacity: 0; }
+    }
   }
 
   /* Three detail lines fill the height of the two-line headline exactly. */
@@ -468,8 +644,29 @@
     main {
       --margin: 8vw;
       --title-size: 14vw;
-      --detail-size: clamp(18px, 7.2vw, 56px);
+      --detail-size: clamp(18px, min(7.2vw, (100dvh - 48vw - 120px - env(safe-area-inset-bottom)) / 8.54), 56px);
     }
+
+    .masthead:has(.viewport) {
+      bottom: calc(64px + env(safe-area-inset-bottom));
+      display: grid;
+      grid-template-columns: 1fr;
+      grid-template-rows: auto minmax(0, 1fr);
+    }
+
+    .viewport {
+      grid-area: 2 / 1;
+      grid-template-rows: minmax(0, 1fr);
+      line-height: 1.22;
+    }
+
+    .panel {
+      display: flex;
+      flex-direction: column;
+      gap: calc(var(--title-size) * 0.55);
+    }
+
+    .schedule { align-self: flex-start; }
 
     .masthead {
       bottom: auto;
