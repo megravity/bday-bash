@@ -28,9 +28,9 @@ export function tilt(digits: HTMLSpanElement) {
       stopFrame();
       return;
     }
-    const dt = last ? Math.min(0.1, Math.max(0, now - last)) : 16;
+    const elapsedMs = Math.min(100, Math.max(0, now - last));
     last = now;
-    const blend = 1 - Math.exp(-dt / 95);
+    const blend = 1 - Math.exp(-elapsedMs / 95);
     x += (targetX - x) * blend;
     y += (targetY - y) * blend;
     const settled = Math.abs(targetX - x) + Math.abs(targetY - y) < 0.002;
@@ -45,7 +45,7 @@ export function tilt(digits: HTMLSpanElement) {
 
   function startFrame() {
     if (disposed || disposeFrame || reduced.matches) return;
-    if (!last) last = performance.now();
+    last = performance.now();
     disposeFrame = subscribeFrame(update, () => getQuality().fps.ink);
   }
 

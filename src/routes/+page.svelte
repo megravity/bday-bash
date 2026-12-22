@@ -387,9 +387,12 @@
     --type-size: calc(100vw * 480 / 1728);
     font-size: var(--type-size);
     line-height: calc(100vw * 298 / 1728);
-    --dot-weight: 100;
-    /* Bitcount runs from upright (0) to a right lean (-8). */
+    --base-weight: 100;
+    --pitch: var(--tilt-y, 0);
+    --dot-weight: calc(var(--base-weight) + 109 * max(0, var(--pitch)));
+    /* Bitcount stops at upright, so shear each cell for the left lean. */
     --slant: calc(-4 - 4 * var(--tilt-x, 0));
+    --left-lean: calc(9.5deg * max(0, -1 * var(--tilt-x, 0)));
     font-variation-settings:
       "CRSV" 0.5,
       "slnt" var(--slant),
@@ -403,7 +406,10 @@
     position: relative;
     display: block;
     white-space: nowrap;
-    transform: translate(calc(var(--gx, 0) * 1px), calc(var(--gy, 0) * 1px));
+    transform:
+      translate(calc(var(--gx, 0) * 1px), calc(var(--gy, 0) * 1px))
+      skewX(var(--left-lean))
+      scaleY(calc(1 - 0.152 * var(--pitch)));
     opacity: calc(1 - var(--dip, 0));
   }
 
@@ -437,13 +443,13 @@
   /* Use the actual glyph size so portrait and landscape both compensate for small dots. */
   @media (max-width: 700px) {
     .dots {
-      --dot-weight: 195;
+      --base-weight: 195;
     }
   }
 
   @supports (font-weight: calc(300 - 1vw / 1px)) {
     .dots {
-      --dot-weight: clamp(100, 310 - 0.7 * var(--type-size) / 1px, 225);
+      --base-weight: clamp(100, 310 - 0.7 * var(--type-size) / 1px, 225);
     }
   }
 
