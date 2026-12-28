@@ -25,11 +25,10 @@
   }
 
   const slots = [
-    { time: "09 – 10", dj: "tba" },
-    { time: "10 – 12", dj: "tba" },
-    { time: "12 – 02", dj: "tba" },
-    { time: "02 – 04", dj: "tba" },
-    { time: "04 – 06", dj: "tba" },
+    { start: "21", end: "22", dj: "joji" },
+    { start: "22", end: "00", dj: "valli" },
+    { start: "00", end: "02", dj: "manus" },
+    { start: "02", end: "end", dj: "marv" },
   ];
   let timetable = $state(false);
   let delays = $state<number[]>([]);
@@ -255,7 +254,7 @@
           <dl class="schedule" aria-label="DJ timetable">
             {#each slots as slot, i}
               <div class="slot" style:--delay={`${delays[i] ?? 0}ms`}>
-                <dt>{#each slot.time as char}<span>{char}</span>{/each}</dt>
+                <dt><span>{slot.start}</span><span>–</span><span>{slot.end}</span></dt>
                 <dd>{slot.dj}</dd>
               </div>
             {/each}
@@ -567,9 +566,14 @@
   /* Keep digit widths equal even if the font lacks tabular figures. */
   dt {
     display: grid;
-    grid-template-columns: repeat(2, 1ch) 0.3em 0.6em 0.3em repeat(2, 1ch);
+    grid-template-columns: 2ch 0.6em 1fr;
+    column-gap: 0.3em;
     text-align: center;
     font-variant-numeric: tabular-nums;
+  }
+
+  dt > :last-child {
+    white-space: nowrap;
   }
 
   .panel[inert] :is(.navigation, .details, .notes, .slot) { opacity: 0; }
