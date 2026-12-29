@@ -26,8 +26,8 @@
 
   const slots = [
     { start: "21", end: "22", dj: "joji" },
-    { start: "22", end: "00", dj: "valli" },
-    { start: "00", end: "02", dj: "manus" },
+    { start: "22", end: "00", dj: "vali" },
+    { start: "00", end: "02", dj: "manus malone" },
     { start: "02", end: "end", dj: "marv" },
   ];
   let timetable = $state(false);
@@ -546,9 +546,9 @@
   .schedule {
     margin: 0;
     display: grid;
-    grid-area: 1 / 1 / -1 / -1;
+    grid-area: 2 / 1 / -1 / 2;
     margin-top: 84px;
-    justify-self: center;
+    justify-self: start;
     align-self: start;
     grid-template-columns: auto auto;
     grid-template-rows: none;
@@ -597,8 +597,15 @@
   }
 
   .navigation.back {
-    top: 0;
+    position: relative;
+    top: auto;
     bottom: auto;
+    left: auto;
+    transform: none;
+    grid-row: 1;
+    grid-column: 1 / -1;
+    align-self: center;
+    justify-self: center;
   }
 
   .back svg {
@@ -677,7 +684,18 @@
       gap: calc(var(--title-size) * 0.55);
     }
 
-    .schedule { align-self: flex-start; }
+    .schedule {
+      align-self: flex-start;
+      margin-top: 84px;
+    }
+
+    .navigation.back {
+      position: absolute;
+      top: 0;
+      bottom: auto;
+      left: 50%;
+      transform: translateX(-50%);
+    }
 
     .masthead {
       bottom: auto;
