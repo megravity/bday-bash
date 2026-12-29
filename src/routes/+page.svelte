@@ -555,7 +555,7 @@
     column-gap: 1em;
   }
 
-  dd { margin: 0; }
+  dd { margin: 0; white-space: nowrap; }
 
   .slot {
     display: grid;
